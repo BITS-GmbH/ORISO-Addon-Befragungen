@@ -1,0 +1,148 @@
+// What clients (asker.navigation) and counsellors (consultant.navigation) fill in: questionnaires
+// released by the counselling and evaluations addressed to them.
+import { AnswerList, Runner } from './runner.js';
+import {
+	Button,
+	Loading,
+	Notice,
+	StatusChip,
+	formatDate,
+	h,
+	icon,
+	requestJson,
+	tell,
+	tx,
+	useCallback,
+	useJson,
+	useState
+} from './common.js';
+
+function ItemList({ items, informal, onOpen }) {
+	const pending = items.filter((item) => item.status !== 'submitted' && item.status !== 'declined');
+	const done = items.filter((item) => item.status === 'submitted' || item.status === 'declined');
+	const row = (item) =>
+		h(
+			'li',
+			{ key: item.key },
+			h(
+				'button',
+				{ type: 'button', className: 'bf-item', onClick: () => onOpen(item) },
+				h('span', { className: 'bf-item__icon' }, icon('survey')),
+				h(
+					'span',
+					{ className: 'bf-grow bf-stack bf-stack--tight' },
+					h('span', { className: 'bf-item__title' }, item.title),
+					h(
+						'span',
+						{ className: 'bf-small bf-muted' },
+						item.kind === 'evaluation' ? 'Befragung zur Evaluation' : tx(informal, 'Von Ihrer Beratung freigegeben', 'Von deiner Beratung freigegeben'),
+						item.submittedAt ? ` · gesendet am ${formatDate(item.submittedAt)}` : '',
+						!item.submittedAt && item.endsAt ? ` · bis ${formatDate(item.endsAt)}` : ''
+					)
+				),
+				h(StatusChip, { status: item.status })
+			)
+		);
+	return h(
+		'div',
+		{ className: 'bf-stack' },
+		pending.length > 0
+			? h('ul', { className: 'bf-list' }, pending.map(row))
+			: h(Notice, null, tx(informal, 'Zurzeit gibt es keine offenen Befragungen für Sie.', 'Zurzeit gibt es keine offenen Befragungen für dich.')),
+		done.length > 0 ? h('div', { className: 'bf-overline' }, 'Erledigt') : null,
+		done.length > 0 ? h('ul', { className: 'bf-list' }, done.map(row)) : null
+	);
+}
+
+function Item({ api, itemKey, informal, notify, onClose }) {
+	const [state, , setState] = useJson(api, `/me/${itemKey}`);
+	const save = useCallback(
+		(answers, page) => requestJson(api, `/me/${itemKey}`, 'PUT', { answers, page }),
+		[api, itemKey]
+	);
+	const submit = useCallback(
+		async (answers) => {
+			try {
+				await requestJson(api, `/me/${itemKey}/submit`, 'POST', { answers });
+				tell(notify, 'success', 'Antworten gesendet');
+				return {};
+			} catch (error) {
+				if (error.status === 422 && error.body?.missing) {
+					return { missing: error.body.missing };
+				}
+				throw error;
+			}
+		},
+		[api, itemKey, notify]
+	);
+	const decline = async () => {
+		try {
+			await requestJson(api, `/me/${itemKey}/decline`, 'POST');
+			onClose();
+		} catch (error) {
+			tell(notify, 'error', error.message);
+		}
+	};
+
+	if (state.loading) {
+		return h(Loading);
+	}
+	if (state.error || !state.data) {
+		return h('div', { className: 'bf-stack' }, h(Notice, { kind: 'error' }, 'Der Fragebogen konnte nicht geladen werden.'), h(Button, { kind: 'outlined', iconName: 'back', onClick: onClose }, 'Zurück'));
+	}
+	const data = state.data;
+	if (!data.editable) {
+		return h(
+			'div',
+			{ className: 'bf-card bf-stack' },
+			h('div', { className: 'bf-row bf-row--between' }, h('h2', { className: 'bf-title bf-grow' }, data.definition.title), h(Button, { kind: 'text', iconName: 'back', onClick: onClose }, 'Übersicht')),
+			data.status === 'declined'
+				? h(Notice, null, tx(informal, 'Sie haben an dieser Befragung nicht teilgenommen.', 'Du hast an dieser Befragung nicht teilgenommen.'))
+				: h('p', { className: 'bf-muted' }, data.submittedAt ? `Gesendet am ${formatDate(data.submittedAt, true)}` : 'Diese Befragung ist beendet.'),
+			data.status === 'submitted' ? h(AnswerList, { definition: data.definition, answers: data.answers }) : null
+		);
+	}
+	return h(Runner, {
+		key: itemKey,
+		definition: data.definition,
+		initialAnswers: data.answers,
+		initialPage: data.page,
+		informal,
+		onSave: save,
+		onSubmit: (answers) =>
+			submit(answers).then((result) => {
+				if (!result.missing) {
+					setState((previous) => ({ ...previous, data: { ...previous.data, editable: false, status: 'submitted', answers, submittedAt: new Date().toISOString() } }));
+				}
+				return result;
+			}),
+		onDecline: data.kind === 'evaluation' ? decline : null,
+		onClose,
+		sharedWith:
+			data.kind === 'instrument'
+				? tx(informal, 'Ihre Beraterin / Ihr Berater sieht Ihre Antworten, sobald Sie sie absenden.', 'Deine Beraterin / dein Berater sieht deine Antworten, sobald du sie absendest.')
+				: tx(informal, 'Ihre Antworten werden zur Auswertung der Plattform verwendet.', 'Deine Antworten werden zur Auswertung der Plattform verwendet.')
+	});
+}
+
+export function ParticipantView({ api, informal, notify }) {
+	const [list, reload] = useJson(api, '/me');
+	const [open, setOpen] = useState(null);
+	const close = () => {
+		setOpen(null);
+		reload();
+	};
+	if (open) {
+		return h(Item, { api, itemKey: open, informal, notify, onClose: close });
+	}
+	return h(
+		'div',
+		{ className: 'bf-stack' },
+		h('div', null, h('h2', { className: 'bf-title' }, 'Befragungen'), h('p', { className: 'bf-muted' }, tx(
+			informal,
+			'Hier finden Sie Fragebögen Ihrer Beratung und Befragungen zur Verbesserung des Angebots.',
+			'Hier findest du Fragebögen deiner Beratung und Befragungen zur Verbesserung des Angebots.'
+		))),
+		list.loading ? h(Loading) : list.error ? h(Notice, { kind: 'error' }, 'Die Befragungen konnten nicht geladen werden.') : h(ItemList, { items: list.data.items, informal, onOpen: (item) => setOpen(item.key) })
+	);
+}

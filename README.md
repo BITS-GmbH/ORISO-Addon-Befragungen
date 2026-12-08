@@ -1,0 +1,99 @@
+# Befragungen add-on
+
+The survey tool of DigiSucht (Los 6, section 3.6 of delphi's tender) as an ORISO add-on
+(contract `oriso-addon/v1`, ADR-034). Runs behind the [AddonService](https://github.com/BITS-GmbH/ORISO-AddonService).
+
+Two uses, agreed with delphi on 2026-12-08:
+
+1. **Questionnaires in counselling.** Global admins maintain a small set of questionnaires
+   (currently three). A counsellor releases one to a client, the client fills it in, the
+   counsellor reads the answers. Global admins see the results and export them.
+2. **Evaluations.** Global admins build a survey of their own, address it to clients and/or
+   counsellors for a period, optionally filtered (Träger, agency, later postcode), and export the
+   answers.
+
+| Who | Where (slot) | What |
+|---|---|---|
+| Client | own page (`asker.navigation`) | Released questionnaires and evaluations addressed to them: fill in page by page, drafts saved on the way, review, send; earlier answers read only |
+| Counsellor | own page (`consultant.navigation`) | Evaluations addressed to counsellors |
+| Counsellor | case view (`consultant.session`), client profile (`consultant.asker-profile`) | Release a questionnaire or withdraw an unfinished release, follow its state, read submitted answers; preview without saving |
+| Global admin | ORISO-Admin (`admin.page`) | Editor for questionnaires and evaluations (pages, question types, conditions, audience, period), publish and close, results per question, CSV export |
+
+## The questionnaire model (`src/survey.mjs`, shared with the UI)
+
+- Pages with questions. Types: short text, long text, single choice (radio buttons), dropdown,
+  multiple choice (checkboxes), number (optional range), date, and an info text without answer.
+- Questions and pages can depend on earlier answers: "show only if question X has one of these
+  options". A condition holds only when question X is itself shown; answers to hidden questions
+  are dropped.
+- Required questions are checked per page and again on submit (server side).
+- Definitions are versioned. A draft is changed in place; once a questionnaire was handed out,
+  each changed save becomes a new revision. Responses keep the revision they started with, the
+  export has a column for every question of every revision.
+
+## How it works
+
+- The AddonService forwards `/service/addons/befragungen/api/**` to `/api/**` with its own
+  short-lived token, verified against the AddonService JWKS (`src/auth.mjs`).
+- **Global admin** = role `tenant-admin` in the platform tenant (`tenantId` 0, `GLOBAL_TENANT_ID`),
+  the same rule as the AddonService's SuperAdmin. Träger admins get 403 and do not see the app.
+- API
+  - Participants: `GET /api/me`, `GET`/`PUT /api/me/{key}` (draft), `POST /api/me/{key}/submit`,
+    `POST /api/me/{key}/decline` (evaluations). Keys: `a-<assignment>` for released
+    questionnaires, `e-<questionnaire>` for evaluations.
+  - Counsellors (session context, `askerId` verified by the AddonService): `GET /api/case`,
+    `POST /api/case/assignments`, `GET`/`DELETE /api/case/assignments/{id}`,
+    `GET /api/case/preview/{questionnaire}`.
+  - Global admins: `GET`/`POST /api/admin/questionnaires`, `GET`/`PUT`/`DELETE …/{id}`,
+    `POST …/{id}/status` (`active`, `closed`), `GET …/{id}/results`, `GET …/{id}/export` (CSV).
+- Counsellors see answers only once submitted; a draft is the client's. A submitted questionnaire
+  stays, an unfinished release can be withdrawn. The same questionnaire can be released again
+  later (e.g. to repeat it).
+- Evaluations are not pushed: the add-on decides on each `/visibility` call whether a running
+  evaluation matches the person, and the menu entry appears with a "new" badge. Agency filters ask
+  the host API `/context` (cached for a minute).
+- Host capabilities (calls never fail the user's action): release → audit and important
+  notification to the client; submitted → audit and notification to the counsellors; withdrawn,
+  published, closed, exported → audit. Before a new release the Träger's DPA gate is checked.
+- Export: CSV for Excel (semicolons, UTF-8 BOM), one row per submitted response with role, Träger,
+  agencies, user id, release id and registration data if known. **Not anonymised yet**: delphi
+  decides what the export may contain. Free text that could start a formula is prefixed with `'`.
+- Deletion: `user.deleted` removes everything a person answered or was given; deleted
+  counsellors and admins are replaced in `released_by` / `created_by`.
+- Data: SQLite (`node:sqlite`) in `DATA_FILE` (default `/data/befragungen.db`).
+- UI: `ui/entry.js` routes by slot to `participant.js`, `case.js`, `admin.js`; `runner.js` fills
+  in a questionnaire and lists answers. No build step, React from the host
+  (`globalThis.__ORISO_ADDON_SHARED__`), colours from the Träger's `--m3-*` tokens.
+
+## Open
+
+- **Registration data** (postcode, age, gender, topic, relation): stored in the core's session,
+  but `/users/addon-context` does not offer it yet. `src/audience.mjs` reads `postcode` and
+  `registration` per session from `/context` once the core adds them; the postcode filter matches
+  nobody until then.
+- **Push for evaluations** (e-mail or push to everyone in the audience): the host API only
+  notifies the token's user, a session's client or its counsellors. Needs a host API extension.
+- **Reminders** for unfinished questionnaires: same limitation, needs a host-side trigger.
+- **Anonymisation of the export** and which metadata it may hold: delphi.
+- **Permission per admin level** for evaluations (tender): today only global admins.
+- **Global admins through the gateway:** the AddonService checks enablement for the caller's
+  Träger; for the platform tenant (0) the add-on must be enabled there, to be checked on digios.
+- The three real questionnaires from delphi; `dev/examples.mjs` has placeholders.
+
+## Development
+
+```sh
+npm test          # Node 24
+npm run preview   # http://localhost:5180: real backend in memory with example questionnaires;
+                  # switch between counsellor + client, counsellor evaluation and global admin
+```
+
+| Variable | Default | |
+|---|---|---|
+| `ADDONSERVICE_URL` | `http://addonservice:8090` | JWKS and host API |
+| `DATA_FILE` | `/data/befragungen.db` | |
+| `GLOBAL_TENANT_ID` | `0` | Tenant whose `tenant-admin`s are global admins |
+| `PORT` | `8080` | |
+
+Images: `harbor.mybits.dev/digisucht/addon-befragungen:<version>-<sha>`, built on every push to
+`main` and `feat/**`.

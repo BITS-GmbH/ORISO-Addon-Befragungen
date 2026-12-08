@@ -1,0 +1,56 @@
+import { CASE_APP, PARTICIPATE_APP } from './manifest.mjs';
+
+export const isInformal = (claims) => claims.informal === true || claims.formalLanguage === false;
+
+/** Title is shown in notifications only when the counsellor released it, never answers. */
+export const releaseNotification = (informal, title) => ({
+	recipient: 'asker',
+	appId: PARTICIPATE_APP,
+	important: true,
+	title: { de: 'Neuer Fragebogen', en: 'New questionnaire' },
+	text: {
+		de: informal
+			? `Deine Beratung bittet dich, den Fragebogen „${title}“ auszufüllen.`
+			: `Ihre Beratung bittet Sie, den Fragebogen „${title}“ auszufüllen.`,
+		en: `Your counsellor asks you to fill in the questionnaire “${title}”.`
+	},
+	target: { slot: 'asker.navigation' }
+});
+
+export const submittedNotification = (title) => ({
+	recipient: 'counsellors',
+	appId: CASE_APP,
+	important: false,
+	title: { de: 'Fragebogen ausgefüllt', en: 'Questionnaire completed' },
+	text: {
+		de: `Eine ratsuchende Person hat den Fragebogen „${title}“ ausgefüllt.`,
+		en: `A client completed the questionnaire “${title}”.`
+	},
+	target: { slot: 'consultant.session' }
+});
+
+const audit = (action, appId, subject, de, en) => ({ action, appId, subject, summary: { de, en } });
+
+export const releasedAudit = (title) =>
+	audit('questionnaire.released', CASE_APP, 'asker', `Fragebogen „${title}“ freigegeben`, `Released questionnaire “${title}”`);
+
+export const revokedAudit = (title) =>
+	audit('questionnaire.revoked', CASE_APP, 'asker', `Freigabe „${title}“ zurückgenommen`, `Withdrew questionnaire “${title}”`);
+
+export const submittedAudit = (title) =>
+	audit('questionnaire.submitted', PARTICIPATE_APP, 'self', `Fragebogen „${title}“ abgeschickt`, `Submitted questionnaire “${title}”`);
+
+export const publishedAudit = (title) =>
+	audit('survey.published', 'editor', 'self', `Befragung „${title}“ veröffentlicht`, `Published survey “${title}”`);
+
+export const closedAudit = (title) =>
+	audit('survey.closed', 'editor', 'self', `Befragung „${title}“ beendet`, `Closed survey “${title}”`);
+
+export const exportedAudit = (title, count) =>
+	audit(
+		'survey.exported',
+		'editor',
+		'self',
+		`Antworten „${title}“ exportiert (${count})`,
+		`Exported responses of “${title}” (${count})`
+	);

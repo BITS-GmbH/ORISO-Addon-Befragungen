@@ -1,0 +1,372 @@
+// Filling in a questionnaire page by page: conditions, back and next, saving drafts on the way,
+// a review before sending. Also the read-only list of answers.
+import { cleanAnswers, formatAnswer, isAnswerable, missingRequired, questionsOf, visibility } from './survey.mjs';
+import { Button, Fragment, Notice, cx, h, icon, tx, useEffect, useMemo, useRef, useState } from './common.js';
+
+const SAVE_DELAY_MS = 800;
+
+function Choices({ question, value, onChange, disabled, multiple }) {
+	const selected = multiple ? (Array.isArray(value) ? value : []) : value;
+	const name = `bf-${question.id}`;
+	return h(
+		'div',
+		{ className: 'bf-choices', role: multiple ? 'group' : 'radiogroup', 'aria-labelledby': `${name}-label` },
+		question.options.map((option) => {
+			const checked = multiple ? selected.includes(option.id) : selected === option.id;
+			return h(
+				'label',
+				{ key: option.id, className: cx('bf-choice', checked && 'bf-choice--checked') },
+				h('input', {
+					type: multiple ? 'checkbox' : 'radio',
+					name,
+					checked,
+					disabled,
+					onChange: () =>
+						onChange(
+							multiple
+								? checked
+									? selected.filter((id) => id !== option.id)
+									: [...selected, option.id]
+								: option.id
+						)
+				}),
+				h('span', null, option.label)
+			);
+		})
+	);
+}
+
+export function QuestionInput({ question, value, onChange, disabled }) {
+	const id = `bf-${question.id}`;
+	switch (question.type) {
+		case 'text':
+			return h('input', { id, className: 'bf-input', value: value ?? '', disabled, maxLength: 300, onChange: (e) => onChange(e.target.value) });
+		case 'textarea':
+			return h('textarea', { id, className: 'bf-textarea', value: value ?? '', disabled, maxLength: 10000, onChange: (e) => onChange(e.target.value) });
+		case 'single':
+			return h(Choices, { question, value, onChange, disabled });
+		case 'multi':
+			return h(Choices, { question, value, onChange, disabled, multiple: true });
+		case 'dropdown':
+			return h(
+				'select',
+				{ id, className: 'bf-select', value: value ?? '', disabled, onChange: (e) => onChange(e.target.value || undefined) },
+				h('option', { value: '' }, 'Bitte auswählen'),
+				question.options.map((option) => h('option', { key: option.id, value: option.id }, option.label))
+			);
+		case 'number':
+			return h('input', {
+				id,
+				type: 'number',
+				inputMode: 'decimal',
+				className: 'bf-input bf-input--short',
+				value: value ?? '',
+				min: question.min ?? undefined,
+				max: question.max ?? undefined,
+				disabled,
+				onChange: (e) => onChange(e.target.value === '' ? undefined : e.target.value)
+			});
+		case 'date':
+			return h('input', { id, type: 'date', className: 'bf-input bf-input--short', value: value ?? '', disabled, onChange: (e) => onChange(e.target.value || undefined) });
+		default:
+			return null;
+	}
+}
+
+const rangeHint = (question) => {
+	if (question.type !== 'number' || (question.min === null && question.max === null)) {
+		return null;
+	}
+	if (question.min !== null && question.max !== null) {
+		return `Zahl von ${question.min} bis ${question.max}`;
+	}
+	return question.min !== null ? `Zahl ab ${question.min}` : `Zahl bis ${question.max}`;
+};
+
+/** Whether a raw value is usable; a number outside its range counts as not answered. */
+const isInvalid = (question, value) =>
+	value !== undefined && value !== '' && isAnswerable(question) && cleanAnswers({ pages: [{ questions: [question] }] }, { [question.id]: value })[question.id] === undefined;
+
+function Question({ question, value, onChange, disabled, missing }) {
+	const invalid = isInvalid(question, value);
+	if (question.type === 'info') {
+		return h(
+			'div',
+			{ className: 'bf-question' },
+			h('div', { className: 'bf-question__label' }, question.label),
+			question.help ? h('div', { className: 'bf-question__help' }, question.help) : null
+		);
+	}
+	const labelId = `bf-${question.id}-label`;
+	const hint = rangeHint(question);
+	return h(
+		'div',
+		{ className: cx('bf-question', (missing || invalid) && 'bf-question--missing') },
+		h(
+			question.type === 'single' || question.type === 'multi' ? 'div' : 'label',
+			{ id: labelId, className: 'bf-question__label', htmlFor: `bf-${question.id}` },
+			question.label,
+			question.required ? h('span', { className: 'bf-required', 'aria-label': 'Pflichtfrage' }, '*') : null
+		),
+		question.help ? h('div', { className: 'bf-question__help' }, question.help) : null,
+		question.type === 'multi' ? h('div', { className: 'bf-question__help' }, 'Mehrere Antworten möglich') : null,
+		hint ? h('div', { className: 'bf-question__help' }, hint) : null,
+		h(QuestionInput, { question, value, onChange, disabled }),
+		invalid ? h('div', { className: 'bf-question__error' }, 'Diese Angabe ist nicht gültig.') : null,
+		missing && !invalid ? h('div', { className: 'bf-question__error' }, 'Bitte beantworten.') : null
+	);
+}
+
+/** Answers in the order of the questionnaire, only questions that were shown. */
+export function AnswerList({ definition, answers, emptyText = 'keine Angabe' }) {
+	const clean = cleanAnswers(definition, answers);
+	const shown = visibility(definition, clean);
+	return h(
+		'div',
+		{ className: 'bf-answers' },
+		shown.pages.map((pageIndex) => {
+			const page = definition.pages[pageIndex];
+			const questions = page.questions.filter((question) => isAnswerable(question) && shown.questions.has(question.id));
+			if (questions.length === 0) {
+				return null;
+			}
+			return h(
+				'div',
+				{ key: page.id, className: 'bf-answers__page' },
+				page.title ? h('div', { className: 'bf-overline' }, page.title) : null,
+				h(
+					'dl',
+					{ className: 'bf-answers' },
+					questions.map((question) => {
+						const text = formatAnswer(question, clean[question.id]);
+						return h(
+							Fragment,
+							{ key: question.id },
+							h('dt', null, question.label),
+							h('dd', { className: text ? undefined : 'bf-empty' }, text || emptyText)
+						);
+					})
+				)
+			);
+		})
+	);
+}
+
+function SaveState({ state }) {
+	if (state === 'saving') {
+		return h('span', { className: 'bf-saved' }, 'Wird gespeichert …');
+	}
+	if (state === 'saved') {
+		return h('span', { className: 'bf-saved' }, icon('saved'), 'Zwischengespeichert');
+	}
+	if (state === 'error') {
+		return h('span', { className: 'bf-saved bf-saved--error' }, 'Speichern fehlgeschlagen');
+	}
+	return null;
+}
+
+/**
+ * Runs a questionnaire. `onSave(answers, page)` stores a draft (optional, e.g. not in the demo),
+ * `onSubmit(answers)` sends it and resolves `{ missing }` when answers are still required.
+ */
+export function Runner({ definition, initialAnswers = {}, initialPage = 0, informal, onSave, onSubmit, onDecline, onClose, sharedWith }) {
+	const [answers, setAnswers] = useState(initialAnswers);
+	const [step, setStep] = useState(definition.intro || definition.description ? 'intro' : 'page');
+	const [saveState, setSaveState] = useState('idle');
+	const [missing, setMissing] = useState(new Set());
+	const [sending, setSending] = useState(false);
+	const [error, setError] = useState(null);
+	const shown = useMemo(() => visibility(definition, answers), [definition, answers]);
+	const [position, setPosition] = useState(() => Math.max(0, shown.pages.indexOf(initialPage)));
+	const pageIndex = shown.pages[Math.min(position, shown.pages.length - 1)] ?? 0;
+	const page = definition.pages[pageIndex];
+	const timer = useRef(null);
+	const top = useRef(null);
+	const dirty = useRef(false);
+
+	const scrollTop = () => top.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+
+	useEffect(() => {
+		if (!onSave || !dirty.current) {
+			return undefined;
+		}
+		clearTimeout(timer.current);
+		timer.current = setTimeout(() => {
+			dirty.current = false;
+			setSaveState('saving');
+			onSave(answers, pageIndex).then(
+				() => setSaveState('saved'),
+				() => setSaveState('error')
+			);
+		}, SAVE_DELAY_MS);
+		return () => clearTimeout(timer.current);
+	}, [answers, pageIndex, onSave]);
+
+	const change = (questionId, value) => {
+		dirty.current = true;
+		setAnswers((previous) => {
+			const next = { ...previous };
+			if (value === undefined) {
+				delete next[questionId];
+			} else {
+				next[questionId] = value;
+			}
+			return next;
+		});
+		setMissing((previous) => {
+			if (!previous.has(questionId)) {
+				return previous;
+			}
+			const next = new Set(previous);
+			next.delete(questionId);
+			return next;
+		});
+	};
+
+	const missingOnPage = () => {
+		const ids = new Set(missingRequired(definition, cleanAnswers(definition, answers)));
+		const invalid = page.questions.filter((question) => shown.questions.has(question.id) && isInvalid(question, answers[question.id]));
+		return [...page.questions.filter((question) => ids.has(question.id)).map((question) => question.id), ...invalid.map((question) => question.id)];
+	};
+
+	const next = () => {
+		const open = missingOnPage();
+		if (open.length > 0) {
+			setMissing(new Set(open));
+			return;
+		}
+		setMissing(new Set());
+		if (position >= shown.pages.length - 1) {
+			setStep('review');
+		} else {
+			setPosition(position + 1);
+		}
+		dirty.current = true;
+		scrollTop();
+	};
+
+	const back = () => {
+		if (step === 'review') {
+			setStep('page');
+			setPosition(shown.pages.length - 1);
+		} else if (position > 0) {
+			setPosition(position - 1);
+		} else if (definition.intro || definition.description) {
+			setStep('intro');
+		}
+		scrollTop();
+	};
+
+	const submit = async () => {
+		setSending(true);
+		setError(null);
+		clearTimeout(timer.current);
+		try {
+			const result = await onSubmit(cleanAnswers(definition, answers));
+			if (result?.missing?.length) {
+				const first = questionsOf(definition).find((question) => question.id === result.missing[0]);
+				setMissing(new Set(result.missing));
+				setStep('page');
+				setPosition(Math.max(0, shown.pages.indexOf(first?.pageIndex ?? 0)));
+				return;
+			}
+			setStep('done');
+		} catch (problem) {
+			setError(problem.message);
+		} finally {
+			setSending(false);
+		}
+	};
+
+	const progress = step === 'review' || step === 'done' ? 100 : step === 'intro' ? 0 : Math.round((position / shown.pages.length) * 100);
+	const counsellorNote = sharedWith
+		? h(Notice, null, sharedWith)
+		: null;
+
+	let body;
+	if (step === 'intro') {
+		body = h(
+			'div',
+			{ className: 'bf-stack' },
+			definition.description ? h('p', { className: 'bf-muted' }, definition.description) : null,
+			definition.intro ? h('p', { className: 'bf-pre' }, definition.intro) : null,
+			counsellorNote,
+			h(
+				'div',
+				{ className: 'bf-nav' },
+				onDecline ? h(Button, { kind: 'text', onClick: onDecline }, 'Nicht teilnehmen') : h('span'),
+				h(Button, { iconName: 'next', onClick: () => setStep('page') }, Object.keys(answers).length ? 'Fortsetzen' : 'Starten')
+			)
+		);
+	} else if (step === 'page') {
+		body = h(
+			'div',
+			{ className: 'bf-stack' },
+			h(
+				'div',
+				{ className: 'bf-row bf-row--between' },
+				h('div', { className: 'bf-overline' }, `Seite ${position + 1} von ${shown.pages.length}`),
+				h(SaveState, { state: saveState })
+			),
+			page.title ? h('h3', { className: 'bf-subtitle' }, page.title) : null,
+			missing.size > 0 ? h(Notice, { kind: 'error' }, 'Bitte beantworten Sie die markierten Fragen.') : null,
+			page.questions
+				.filter((question) => shown.questions.has(question.id))
+				.map((question) =>
+					h(Question, {
+						key: question.id,
+						question,
+						value: answers[question.id],
+						onChange: (value) => change(question.id, value),
+						missing: missing.has(question.id)
+					})
+				),
+			h(
+				'div',
+				{ className: 'bf-nav' },
+				h(Button, { kind: 'outlined', iconName: 'back', onClick: back, disabled: position === 0 && !(definition.intro || definition.description) }, 'Zurück'),
+				h(Button, { iconName: 'next', onClick: next }, position >= shown.pages.length - 1 ? 'Zur Übersicht' : 'Weiter')
+			)
+		);
+	} else if (step === 'review') {
+		body = h(
+			'div',
+			{ className: 'bf-stack' },
+			h('h3', { className: 'bf-subtitle' }, tx(informal, 'Ihre Antworten im Überblick', 'Deine Antworten im Überblick')),
+			h('p', { className: 'bf-muted' }, tx(
+				informal,
+				'Bitte prüfen Sie Ihre Angaben. Nach dem Absenden können Sie sie nicht mehr ändern.',
+				'Bitte prüfe deine Angaben. Nach dem Absenden kannst du sie nicht mehr ändern.'
+			)),
+			h(AnswerList, { definition, answers }),
+			counsellorNote,
+			error ? h(Notice, { kind: 'error' }, error) : null,
+			h(
+				'div',
+				{ className: 'bf-nav' },
+				h(Button, { kind: 'outlined', iconName: 'back', onClick: back }, 'Zurück'),
+				h(Button, { iconName: 'send', onClick: submit, disabled: sending }, sending ? 'Wird gesendet …' : 'Absenden')
+			)
+		);
+	} else {
+		body = h(
+			'div',
+			{ className: 'bf-stack' },
+			h(Notice, null, tx(informal, 'Vielen Dank! Ihre Antworten wurden gesendet.', 'Vielen Dank! Deine Antworten wurden gesendet.')),
+			onClose ? h('div', { className: 'bf-row' }, h(Button, { kind: 'outlined', iconName: 'back', onClick: onClose }, 'Zur Übersicht')) : null
+		);
+	}
+
+	return h(
+		'div',
+		{ className: 'bf-card bf-stack', ref: top },
+		h(
+			'div',
+			{ className: 'bf-row bf-row--between' },
+			h('h2', { className: 'bf-title bf-grow' }, definition.title),
+			onClose && step !== 'done' ? h(Button, { kind: 'text', iconName: 'back', onClick: onClose }, 'Übersicht') : null
+		),
+		h('div', { className: 'bf-progress', role: 'progressbar', 'aria-valuenow': progress, 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('span', { style: { width: `${progress}%` } })),
+		body
+	);
+}

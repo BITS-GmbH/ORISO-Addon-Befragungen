@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Befragungen – Vorschau</title>
+<style>
+	:root { --m3-primary: #225e65; --m3-on-primary: #fff; --m3-surface-container-lowest: #fff; --m3-surface-container-low: #f3f5f6;
+		--m3-surface-container-high: #e5e9ea; --m3-on-surface: #191c1d; --m3-on-surface-variant: #3f484a; --m3-outline: #6f797a;
+		--m3-outline-variant: #bfc8ca; --m3-error: #ba1a1a; }
+	body { margin: 0; font-family: Nunito, 'Segoe UI', system-ui, sans-serif; background: #eef1f2; color: #191c1d; }
+	header { display: flex; gap: 8px; align-items: center; padding: 12px 20px; background: #fff; border-bottom: 1px solid #dde3e4; flex-wrap: wrap; }
+	header b { margin-right: auto; }
+	header button { font: inherit; font-size: 14px; padding: 6px 14px; border-radius: 999px; border: 1px solid #bfc8ca; background: #fff; cursor: pointer; }
+	header button[aria-pressed="true"] { background: #225e65; color: #fff; border-color: #225e65; }
+	header label { font-size: 14px; }
+	main { display: grid; gap: 20px; padding: 20px; align-items: start; }
+	main.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+	@media (max-width: 1100px) { main.two { grid-template-columns: 1fr; } }
+	h1 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: #3f484a; margin: 0 0 10px; }
+	#toasts { position: fixed; right: 16px; bottom: 16px; display: grid; gap: 8px; z-index: 10; }
+	.toast { background: #2e3132; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 14px; max-width: 360px; }
+	.toast.error { background: #ba1a1a; }
+</style>
+<script type="importmap">
+{ "imports": {
+	"react": "https://esm.sh/react@19.1.0",
+	"react-dom/client": "https://esm.sh/react-dom@19.1.0/client?deps=react@19.1.0"
+} }
+</script>
+</head>
+<body>
+<header>
+	<b>Befragungen – lokale Vorschau</b>
+	<button data-scene="case">Beratung: Fall + Ratsuchende</button>
+	<button data-scene="consultant">Beratende: Evaluation</button>
+	<button data-scene="admin">Globale Admins</button>
+	<label><input type="checkbox" id="informal"> Duzen</label>
+</header>
+<main id="main"></main>
+<div id="toasts"></div>
+<script type="module">
+	import * as React from 'react';
+	import * as reactDomClient from 'react-dom/client';
+	globalThis.__ORISO_ADDON_SHARED__ = { contract: 'oriso-addon/v1', react: React, reactDomClient };
+	const addon = await import('/ui/entry.js');
+
+	const PEOPLE = {
+		admin: { sub: 'preview-admin', roles: ['tenant-admin'], tenantId: 0 },
+		counsellorInCase: { sub: 'consultant-1', roles: ['consultant'], tenantId: 1, askerId: 'asker-1', sessionId: 4711, agencyId: 1 },
+		counsellor: { sub: 'consultant-1', roles: ['consultant'], tenantId: 1 },
+		asker: { sub: 'asker-1', roles: ['user'], tenantId: 1 }
+	};
+	const SCENES = {
+		case: [['Beratende (consultant.session)', 'consultant.session', 'counsellorInCase'], ['Ratsuchende (asker.navigation)', 'asker.navigation', 'asker']],
+		consultant: [['Beratende (consultant.navigation)', 'consultant.navigation', 'counsellor']],
+		admin: [['Globale Admins (admin.page in ORISO-Admin)', 'admin.page', 'admin']]
+	};
+
+	const apiFor = (person) => (path, init = {}) =>
+		fetch(`/api${path}`, {
+			...init,
+			headers: { ...(init.headers ?? {}), Authorization: `Bearer ${btoa(JSON.stringify(PEOPLE[person])).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')}` }
+		});
+
+	const notify = ({ type, text }) => {
+		const toast = Object.assign(document.createElement('div'), { className: `toast ${type}`, textContent: text });
+		document.getElementById('toasts').append(toast);
+		setTimeout(() => toast.remove(), 3500);
+	};
+
+	let mounted = [];
+	const show = async (scene) => {
+		for (const props of mounted) await addon.unmount(props);
+		mounted = [];
+		const main = document.getElementById('main');
+		main.innerHTML = '';
+		main.className = SCENES[scene].length > 1 ? 'two' : '';
+		for (const [title, slot, person] of SCENES[scene]) {
+			const section = document.createElement('section');
+			section.innerHTML = `<h1>${title}</h1>`;
+			const el = document.createElement('div');
+			section.append(el);
+			main.append(section);
+			const props = {
+				contract: 'oriso-addon/v1', domElement: el, addon: { name: 'befragungen', version: '0.1.0' }, app: { id: slot === 'admin.page' ? 'editor' : slot.startsWith('consultant.session') ? 'case' : 'participate' },
+				slot, user: { id: PEOPLE[person].sub, username: PEOPLE[person].sub, roles: PEOPLE[person].roles }, tenant: { id: PEOPLE[person].tenantId }, locale: 'de',
+				informal: document.getElementById('informal').checked, theme: {}, sessionId: PEOPLE[person].sessionId, askerId: PEOPLE[person].askerId,
+				api: apiFor(person), navigate: () => {}, notify
+			};
+			mounted.push(props);
+			await addon.mount(props);
+		}
+		document.querySelectorAll('header button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.scene === scene)));
+		sessionStorage.setItem('bf-scene', scene);
+	};
+	document.querySelectorAll('header button').forEach((b) => (b.onclick = () => show(b.dataset.scene)));
+	document.getElementById('informal').onchange = () => show(sessionStorage.getItem('bf-scene') ?? 'case');
+	show(sessionStorage.getItem('bf-scene') ?? 'case');
+</script>
+</body>
+</html>

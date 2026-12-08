@@ -1,0 +1,665 @@
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { CASE_APP, EDITOR_APP, PARTICIPATE_APP, manifest } from './manifest.mjs';
+import { hasRole } from './auth.mjs';
+import { KINDS } from './store.mjs';
+import { cleanAnswers, cleanDefinition, missingRequired, summarize } from './survey.mjs';
+import { cleanAudience, createParticipants, isRunning, matchesAudience, needsContext, roleOf } from './audience.mjs';
+import { toCsv } from './export.mjs';
+import {
+	closedAudit,
+	exportedAudit,
+	isInformal,
+	publishedAudit,
+	releasedAudit,
+	releaseNotification,
+	revokedAudit,
+	submittedAudit,
+	submittedNotification
+} from './messages.mjs';
+
+const SERVICE_ROLE = 'addon-service';
+
+const send = (res, status, type, body, extra = {}) => {
+	res.writeHead(status, { 'Content-Type': type, ...extra });
+	res.end(body);
+};
+
+const json = (res, status, body) =>
+	send(res, status, 'application/json; charset=utf-8', JSON.stringify(body), { 'Cache-Control': 'no-store' });
+
+const readJson = async (req) => {
+	let size = 0;
+	const chunks = [];
+	for await (const chunk of req) {
+		size += chunk.length;
+		if (size > 1024 * 1024) {
+			throw Object.assign(new Error('too large'), { status: 413 });
+		}
+		chunks.push(chunk);
+	}
+	try {
+		return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+	} catch {
+		throw Object.assign(new Error('invalid json'), { status: 400 });
+	}
+};
+
+/** The UI modules; `survey.mjs` is shared with the server. */
+export const UI_FILES = {
+	'/ui/entry.js': new URL('../ui/entry.js', import.meta.url),
+	'/ui/common.js': new URL('../ui/common.js', import.meta.url),
+	'/ui/runner.js': new URL('../ui/runner.js', import.meta.url),
+	'/ui/participant.js': new URL('../ui/participant.js', import.meta.url),
+	'/ui/case.js': new URL('../ui/case.js', import.meta.url),
+	'/ui/admin.js': new URL('../ui/admin.js', import.meta.url),
+	'/ui/styles.js': new URL('../ui/styles.js', import.meta.url),
+	'/ui/survey.mjs': new URL('./survey.mjs', import.meta.url)
+};
+
+const shortId = () => randomUUID().replace(/-/g, '').slice(0, 10);
+
+const isoOrNull = (value) => {
+	if (value === null || value === undefined || value === '') {
+		return null;
+	}
+	const time = Date.parse(value);
+	return Number.isNaN(time) ? undefined : new Date(time).toISOString();
+};
+
+const titleOf = (questionnaire) => questionnaire?.definition?.title || 'Fragebogen';
+
+/** What a list shows of a questionnaire. */
+const brief = (questionnaire) => ({
+	id: questionnaire.id,
+	kind: questionnaire.kind,
+	title: titleOf(questionnaire),
+	description: questionnaire.definition?.description ?? ''
+});
+
+export const createApp = ({
+	store,
+	verify,
+	host = null,
+	uiFiles = UI_FILES,
+	now = () => Date.now(),
+	globalTenantId = 0
+}) => {
+	const participants = createParticipants({ host, now });
+	const nowIso = () => new Date(now()).toISOString();
+
+	/** Global admins: Träger admins of the platform tenant, like the AddonService's SuperAdmin. */
+	const isGlobalAdmin = (claims) => hasRole(claims, 'tenant-admin') && Number(claims.tenantId) === globalTenantId;
+
+	// -------------------------------------------------------------------------------------------
+	// What a participant has to fill in
+
+	/** Running evaluations addressed to this person. */
+	const evaluationsFor = async (claims) => {
+		const running = store.active('evaluation').filter((questionnaire) => isRunning(questionnaire, now()));
+		if (running.length === 0) {
+			return [];
+		}
+		const basic = participants.basic(claims);
+		const full = running.some((questionnaire) => needsContext(questionnaire.audience)) ? await participants.full(claims) : null;
+		return running.filter((questionnaire) =>
+			matchesAudience(questionnaire.audience, needsContext(questionnaire.audience) ? full : basic)
+		);
+	};
+
+	const itemStatus = (response, openedAt) => {
+		if (response?.status === 'submitted' || response?.status === 'declined') {
+			return response.status;
+		}
+		if (response) {
+			return 'in_progress';
+		}
+		return openedAt ? 'open' : 'new';
+	};
+
+	/** Released questionnaires (clients only) and running evaluations, newest first. */
+	const itemsFor = async (claims, tenantId) => {
+		const items = [];
+		if (roleOf(claims) === 'asker') {
+			for (const assignment of store.assignmentsOfAsker(tenantId, claims.sub)) {
+				const submitted = assignment.response?.status === 'submitted';
+				if (assignment.revokedAt && !submitted) {
+					continue;
+				}
+				const questionnaire = store.questionnaire(assignment.questionnaireId);
+				if (!questionnaire) {
+					continue;
+				}
+				items.push({
+					key: `a-${assignment.id}`,
+					...brief(questionnaire),
+					status: itemStatus(assignment.response, assignment.openedAt),
+					receivedAt: assignment.releasedAt,
+					updatedAt: assignment.response?.updatedAt ?? null,
+					submittedAt: assignment.response?.submittedAt ?? null,
+					endsAt: null
+				});
+			}
+		}
+		for (const questionnaire of await evaluationsFor(claims)) {
+			const response = store.responseOfEvaluation(questionnaire.id, claims.sub);
+			items.push({
+				key: `e-${questionnaire.id}`,
+				...brief(questionnaire),
+				status: itemStatus(response, null),
+				receivedAt: questionnaire.startsAt ?? questionnaire.updatedAt,
+				updatedAt: response?.updatedAt ?? null,
+				submittedAt: response?.submittedAt ?? null,
+				endsAt: questionnaire.endsAt
+			});
+		}
+		return items.sort((a, b) => String(b.receivedAt).localeCompare(String(a.receivedAt)));
+	};
+
+	/**
+	 * Resolves an item key for this participant: the questionnaire, the definition to fill in, the
+	 * stored response and whether it may still be changed. Null when it is not theirs.
+	 */
+	const resolveItem = async (claims, tenantId, key) => {
+		const match = /^([ae])-([A-Za-z0-9]+)$/.exec(key ?? '');
+		if (!match) {
+			return null;
+		}
+		if (match[1] === 'a') {
+			const assignment = store.assignment(match[2]);
+			if (!assignment || assignment.tenantId !== tenantId || assignment.askerId !== claims.sub || roleOf(claims) !== 'asker') {
+				return null;
+			}
+			const response = store.responseOfAssignment(assignment.id);
+			if (assignment.revokedAt && response?.status !== 'submitted') {
+				return null;
+			}
+			const questionnaire = store.questionnaire(assignment.questionnaireId);
+			if (!questionnaire) {
+				return null;
+			}
+			const revision = response?.revision ?? questionnaire.revision;
+			return {
+				kind: 'instrument',
+				questionnaire,
+				assignment,
+				response,
+				revision,
+				definition: store.definitionAt(questionnaire.id, revision),
+				editable: response?.status !== 'submitted'
+			};
+		}
+		const questionnaire = store.questionnaire(match[2]);
+		if (!questionnaire || questionnaire.kind !== 'evaluation') {
+			return null;
+		}
+		const response = store.responseOfEvaluation(questionnaire.id, claims.sub);
+		const running = isRunning(questionnaire, now());
+		if (running) {
+			const addressed = (await evaluationsFor(claims)).some((candidate) => candidate.id === questionnaire.id);
+			if (!addressed) {
+				return null;
+			}
+		} else if (!response || response.tenantId !== tenantId) {
+			return null;
+		}
+		const revision = response?.revision ?? questionnaire.revision;
+		return {
+			kind: 'evaluation',
+			questionnaire,
+			assignment: null,
+			response,
+			revision,
+			definition: store.definitionAt(questionnaire.id, revision),
+			editable: running && response?.status !== 'submitted' && response?.status !== 'declined'
+		};
+	};
+
+	/** What is stored with the answers: role, Träger, agencies and registration data if known. */
+	const metadataFor = async (claims, item) => {
+		const participant = await participants.full(claims);
+		if (item.assignment) {
+			return {
+				role: participant.role,
+				tenantId: participant.tenantId,
+				agencyIds: item.assignment.agencyId != null ? [item.assignment.agencyId] : participant.agencyIds,
+				sessionId: item.assignment.sessionId,
+				registration: participant.registration.filter(
+					(entry) => item.assignment.sessionId == null || entry.sessionId === item.assignment.sessionId
+				)
+			};
+		}
+		return {
+			role: participant.role,
+			tenantId: participant.tenantId,
+			agencyIds: participant.agencyIds,
+			registration: participant.registration
+		};
+	};
+
+	const responseKey = (claims, tenantId, item) => ({
+		questionnaireId: item.questionnaire.id,
+		revision: item.revision,
+		assignmentId: item.assignment?.id ?? null,
+		tenantId,
+		userId: claims.sub,
+		role: roleOf(claims)
+	});
+
+	const participant = async (req, res, claims, tenantId, path) => {
+		if (path === '/api/me' && req.method === 'GET') {
+			return json(res, 200, { items: await itemsFor(claims, tenantId) });
+		}
+		const match = /^\/api\/me\/([^/]+)(\/submit|\/decline)?$/.exec(path);
+		if (!match) {
+			return json(res, 404, { error: 'not found' });
+		}
+		const item = await resolveItem(claims, tenantId, match[1]);
+		if (!item || !item.definition) {
+			return json(res, 404, { error: 'not found' });
+		}
+		const action = match[2];
+		if (!action && req.method === 'GET') {
+			if (item.assignment && !item.assignment.openedAt) {
+				store.markOpened(item.assignment.id, nowIso());
+			}
+			return json(res, 200, {
+				key: match[1],
+				kind: item.kind,
+				definition: item.definition,
+				status: itemStatus(item.response, item.assignment?.openedAt ?? null),
+				answers: item.response?.answers ?? {},
+				page: item.response?.page ?? 0,
+				editable: item.editable,
+				submittedAt: item.response?.submittedAt ?? null,
+				endsAt: item.questionnaire.endsAt
+			});
+		}
+		if (!item.editable) {
+			return json(res, 409, { error: 'closed', message: 'Dieser Fragebogen kann nicht mehr geändert werden.' });
+		}
+		if (!action && req.method === 'PUT') {
+			const body = await readJson(req);
+			const answers = cleanAnswers(item.definition, body.answers);
+			const page = Number.isInteger(body.page) && body.page >= 0 ? body.page : 0;
+			const saved = store.saveResponse(
+				item.response,
+				responseKey(claims, tenantId, item),
+				{ status: 'draft', answers, page, metadata: item.response?.metadata ?? {} },
+				nowIso()
+			);
+			return json(res, 200, { status: 'in_progress', answers: saved.answers, updatedAt: saved.updatedAt });
+		}
+		if (action === '/submit' && req.method === 'POST') {
+			const body = await readJson(req);
+			const answers = cleanAnswers(item.definition, body.answers);
+			const missing = missingRequired(item.definition, answers);
+			if (missing.length > 0) {
+				return json(res, 422, { error: 'missing', missing, answers });
+			}
+			const saved = store.saveResponse(
+				item.response,
+				responseKey(claims, tenantId, item),
+				{ status: 'submitted', answers, page: 0, metadata: await metadataFor(claims, item) },
+				nowIso()
+			);
+			const title = titleOf(item.questionnaire);
+			if (host) {
+				await Promise.all([
+					host.audit(claims, submittedAudit(title)),
+					item.assignment ? host.notify(claims, submittedNotification(title)) : Promise.resolve(true)
+				]);
+			}
+			return json(res, 200, { status: 'submitted', answers: saved.answers, submittedAt: saved.submittedAt });
+		}
+		if (action === '/decline' && req.method === 'POST') {
+			if (item.kind !== 'evaluation') {
+				return json(res, 400, { error: 'only evaluations can be declined' });
+			}
+			store.saveResponse(
+				item.response,
+				responseKey(claims, tenantId, item),
+				{ status: 'declined', answers: {}, page: 0, metadata: {} },
+				nowIso()
+			);
+			return json(res, 200, { status: 'declined' });
+		}
+		return json(res, 405, { error: 'method not allowed' });
+	};
+
+	// -------------------------------------------------------------------------------------------
+	// Counsellors in a case
+
+	const caseState = (tenantId, askerId) => {
+		const assignments = store.assignmentsOfAsker(tenantId, askerId).flatMap((assignment) => {
+			const questionnaire = store.questionnaire(assignment.questionnaireId);
+			return questionnaire
+				? [
+						{
+							id: assignment.id,
+							questionnaireId: questionnaire.id,
+							title: titleOf(questionnaire),
+							releasedAt: assignment.releasedAt,
+							openedAt: assignment.openedAt,
+							revokedAt: assignment.revokedAt,
+							status: itemStatus(assignment.response, assignment.openedAt),
+							updatedAt: assignment.response?.updatedAt ?? null,
+							submittedAt: assignment.response?.submittedAt ?? null
+						}
+					]
+				: [];
+		});
+		return {
+			instruments: store.active('instrument').map(brief),
+			assignments: assignments.filter((assignment) => !assignment.revokedAt || assignment.status === 'submitted')
+		};
+	};
+
+	const counsellor = async (req, res, claims, tenantId, path) => {
+		const preview = /^\/api\/case\/preview\/([A-Za-z0-9]+)$/.exec(path);
+		if (preview && req.method === 'GET') {
+			const questionnaire = store.questionnaire(preview[1]);
+			if (!questionnaire || questionnaire.kind !== 'instrument' || questionnaire.status !== 'active') {
+				return json(res, 404, { error: 'not found' });
+			}
+			return json(res, 200, { definition: questionnaire.definition });
+		}
+		if (!claims.askerId) {
+			return json(res, 400, { error: 'no client context' });
+		}
+		if (path === '/api/case' && req.method === 'GET') {
+			return json(res, 200, caseState(tenantId, claims.askerId));
+		}
+		if (path === '/api/case/assignments' && req.method === 'POST') {
+			const body = await readJson(req);
+			const questionnaire = store.questionnaire(String(body.questionnaireId ?? ''));
+			if (!questionnaire || questionnaire.kind !== 'instrument' || questionnaire.status !== 'active') {
+				return json(res, 404, { error: 'not found' });
+			}
+			// A new release starts counselling work and follows the Träger's DPA gate; if the host
+			// cannot tell, the release goes ahead (the Träger switch is the operator's control).
+			if (host) {
+				const gates = await host.gates(claims);
+				if (gates?.dpa?.newCounsellingAllowed === false) {
+					return json(res, 409, { error: 'dpa', message: 'Der Träger hat den aktuellen AVV nicht bestätigt.' });
+				}
+			}
+			const { assignment, created } = store.release({
+				questionnaireId: questionnaire.id,
+				tenantId,
+				askerId: claims.askerId,
+				sessionId: claims.sessionId ?? null,
+				agencyId: claims.agencyId ?? null,
+				by: claims.sub,
+				at: nowIso()
+			});
+			if (created && host) {
+				const title = titleOf(questionnaire);
+				await Promise.all([
+					host.audit(claims, releasedAudit(title)),
+					host.notify(claims, releaseNotification(isInformal(claims), title))
+				]);
+			}
+			return json(res, created ? 201 : 200, { id: assignment.id, created, ...caseState(tenantId, claims.askerId) });
+		}
+		const one = /^\/api\/case\/assignments\/([A-Za-z0-9]+)$/.exec(path);
+		if (!one) {
+			return json(res, 404, { error: 'not found' });
+		}
+		const assignment = store.assignment(one[1]);
+		if (!assignment || assignment.tenantId !== tenantId || assignment.askerId !== claims.askerId) {
+			return json(res, 404, { error: 'not found' });
+		}
+		const response = store.responseOfAssignment(assignment.id);
+		const questionnaire = store.questionnaire(assignment.questionnaireId);
+		if (req.method === 'GET') {
+			const submitted = response?.status === 'submitted';
+			return json(res, 200, {
+				id: assignment.id,
+				title: titleOf(questionnaire),
+				status: itemStatus(response, assignment.openedAt),
+				releasedAt: assignment.releasedAt,
+				submittedAt: response?.submittedAt ?? null,
+				// Answers are read once submitted; a draft is the client's until they send it.
+				definition: submitted ? store.definitionAt(questionnaire.id, response.revision) : null,
+				answers: submitted ? response.answers : null
+			});
+		}
+		if (req.method === 'DELETE') {
+			if (response?.status === 'submitted') {
+				return json(res, 409, { error: 'submitted', message: 'Ein ausgefüllter Fragebogen bleibt erhalten.' });
+			}
+			if (store.revoke(assignment.id, nowIso())) {
+				await host?.audit(claims, revokedAudit(titleOf(questionnaire)));
+			}
+			return json(res, 200, caseState(tenantId, claims.askerId));
+		}
+		return json(res, 405, { error: 'method not allowed' });
+	};
+
+	// -------------------------------------------------------------------------------------------
+	// Global admins
+
+	const settingsFrom = (body, kind, problems) => {
+		const { definition, problems: definitionProblems } = cleanDefinition(body.definition, shortId);
+		problems.push(...definitionProblems);
+		let audience = {};
+		let startsAt = null;
+		let endsAt = null;
+		if (kind === 'evaluation') {
+			const cleaned = cleanAudience(body.audience);
+			audience = cleaned.audience;
+			problems.push(...cleaned.problems);
+			startsAt = isoOrNull(body.startsAt);
+			endsAt = isoOrNull(body.endsAt);
+			if (startsAt === undefined || endsAt === undefined) {
+				problems.push('Der Zeitraum ist ungültig.');
+			} else if (startsAt && endsAt && startsAt > endsAt) {
+				problems.push('Der Zeitraum endet vor seinem Beginn.');
+			}
+		}
+		return { definition, audience, startsAt: startsAt ?? null, endsAt: endsAt ?? null };
+	};
+
+	/** Drafts may be incomplete; problems block publishing, not saving, except title and period. */
+	const blocking = (problems) =>
+		problems.filter((problem) => problem === 'Der Titel fehlt.' || problem.startsWith('Der Zeitraum'));
+
+	const detail = (questionnaire) => ({
+		...questionnaire,
+		used: store.isUsed(questionnaire.id),
+		problems: [
+			...cleanDefinition(questionnaire.definition, shortId).problems,
+			...(questionnaire.kind === 'evaluation' ? cleanAudience(questionnaire.audience).problems : [])
+		]
+	});
+
+	const admin = async (req, res, claims, path) => {
+		if (path === '/api/admin/questionnaires' && req.method === 'GET') {
+			return json(res, 200, {
+				questionnaires: store.questionnaires().map((questionnaire) => ({
+					...brief(questionnaire),
+					status: questionnaire.status,
+					running: questionnaire.kind === 'evaluation' ? isRunning(questionnaire, now()) : null,
+					startsAt: questionnaire.startsAt,
+					endsAt: questionnaire.endsAt,
+					audience: questionnaire.audience,
+					revision: questionnaire.revision,
+					counts: questionnaire.counts,
+					updatedAt: questionnaire.updatedAt
+				}))
+			});
+		}
+		if (path === '/api/admin/questionnaires' && req.method === 'POST') {
+			const body = await readJson(req);
+			if (!KINDS.includes(body.kind)) {
+				return json(res, 400, { error: 'kind must be instrument or evaluation' });
+			}
+			const problems = [];
+			const settings = settingsFrom(body, body.kind, problems);
+			if (blocking(problems).length > 0) {
+				return json(res, 422, { error: 'invalid', problems });
+			}
+			const created = store.createQuestionnaire({ kind: body.kind, ...settings, by: claims.sub, at: nowIso() });
+			return json(res, 201, detail(created));
+		}
+		const match = /^\/api\/admin\/questionnaires\/([A-Za-z0-9]+)(\/status|\/results|\/export)?$/.exec(path);
+		if (!match) {
+			return json(res, 404, { error: 'not found' });
+		}
+		const questionnaire = store.questionnaire(match[1]);
+		if (!questionnaire) {
+			return json(res, 404, { error: 'not found' });
+		}
+		const action = match[2];
+		if (!action && req.method === 'GET') {
+			return json(res, 200, detail(questionnaire));
+		}
+		if (!action && req.method === 'PUT') {
+			const body = await readJson(req);
+			const problems = [];
+			const settings = settingsFrom(body, questionnaire.kind, problems);
+			if (blocking(problems).length > 0 || (questionnaire.status !== 'draft' && problems.length > 0)) {
+				return json(res, 422, { error: 'invalid', problems });
+			}
+			return json(res, 200, detail(store.updateQuestionnaire(questionnaire.id, { ...settings, at: nowIso() })));
+		}
+		if (!action && req.method === 'DELETE') {
+			if (!store.deleteQuestionnaire(questionnaire.id)) {
+				return json(res, 409, { error: 'used', message: 'Es gibt schon Freigaben oder Antworten. Beenden statt löschen.' });
+			}
+			res.writeHead(204);
+			return res.end();
+		}
+		if (action === '/status' && req.method === 'POST') {
+			const body = await readJson(req);
+			if (!['active', 'closed'].includes(body.status)) {
+				return json(res, 400, { error: 'status must be active or closed' });
+			}
+			if (body.status === 'active') {
+				const { problems } = detail(questionnaire);
+				if (problems.length > 0) {
+					return json(res, 422, { error: 'invalid', problems });
+				}
+			}
+			const updated = store.setStatus(questionnaire.id, body.status, nowIso());
+			await host?.audit(claims, (body.status === 'active' ? publishedAudit : closedAudit)(titleOf(questionnaire)));
+			return json(res, 200, detail(updated));
+		}
+		if (action === '/results' && req.method === 'GET') {
+			const responses = store.submittedResponses(questionnaire.id);
+			return json(res, 200, {
+				id: questionnaire.id,
+				title: titleOf(questionnaire),
+				kind: questionnaire.kind,
+				revision: questionnaire.revision,
+				submitted: responses.length,
+				counts: store.questionnaires().find((candidate) => candidate.id === questionnaire.id)?.counts ?? null,
+				questions: summarize(questionnaire.definition, responses)
+			});
+		}
+		if (action === '/export' && req.method === 'GET') {
+			const responses = store.submittedResponses(questionnaire.id);
+			const csv = toCsv({ questionnaire, revisions: store.revisions(questionnaire.id), responses });
+			await host?.audit(claims, exportedAudit(titleOf(questionnaire), responses.length));
+			const name = `befragung-${questionnaire.id}-${nowIso().slice(0, 10)}.csv`;
+			return send(res, 200, 'text/csv; charset=utf-8', csv, {
+				'Cache-Control': 'no-store',
+				'Content-Disposition': `attachment; filename="${name}"`
+			});
+		}
+		return json(res, 405, { error: 'method not allowed' });
+	};
+
+	// -------------------------------------------------------------------------------------------
+
+	const visibilityOf = async (claims, tenantId) => {
+		const apps = {};
+		const role = roleOf(claims);
+		if (role) {
+			const items = await itemsFor(claims, tenantId);
+			const fresh = items.filter((item) => item.status === 'new').length;
+			const pending = items.filter((item) => item.status !== 'submitted' && item.status !== 'declined').length;
+			apps[PARTICIPATE_APP] = items.length > 0 && (pending > 0 || role === 'asker')
+				? { visible: true, ...(fresh > 0 ? { badge: fresh } : {}) }
+				: { visible: false };
+		} else {
+			apps[PARTICIPATE_APP] = { visible: false };
+		}
+		apps[CASE_APP] =
+			role === 'consultant' &&
+			(store.active('instrument').length > 0 || (claims.askerId && store.assignmentsOfAsker(tenantId, claims.askerId).length > 0))
+				? { visible: true }
+				: { visible: false };
+		apps[EDITOR_APP] = { visible: isGlobalAdmin(claims) };
+		return apps;
+	};
+
+	return createServer(async (req, res) => {
+		const url = new URL(req.url, 'http://localhost');
+		const path = url.pathname;
+		try {
+			if (path === '/.well-known/oriso-addon.json') {
+				return json(res, 200, manifest);
+			}
+			if (path === '/health') {
+				return json(res, 200, { status: 'UP' });
+			}
+			if (Object.hasOwn(uiFiles, path)) {
+				return send(res, 200, 'text/javascript; charset=utf-8', await readFile(uiFiles[path]), {
+					'Cache-Control': 'no-cache'
+				});
+			}
+
+			const claims = await verify(req.headers.authorization);
+			if (!claims) {
+				return json(res, 401, { error: 'invalid token' });
+			}
+			const tenantId = Number(claims.tenantId);
+			if (!Number.isFinite(tenantId)) {
+				return json(res, 403, { error: 'no Träger' });
+			}
+
+			if (path === '/events' && req.method === 'POST') {
+				if (!hasRole(claims, SERVICE_ROLE)) {
+					return json(res, 403, { error: 'forbidden' });
+				}
+				const event = await readJson(req);
+				if (event.type === 'user.deleted' && typeof event.userId === 'string' && event.userId) {
+					const removed = store.deleteUser(event.userId);
+					console.log(`lifecycle ${event.id} user.deleted: ${removed} row(s)`);
+				}
+				res.writeHead(204);
+				return res.end();
+			}
+			if (path === '/stats') {
+				if (!hasRole(claims, SERVICE_ROLE) || Number(url.searchParams.get('tenantId')) !== tenantId) {
+					return json(res, 403, { error: 'forbidden' });
+				}
+				return json(res, 200, { values: store.statistics(tenantId) });
+			}
+			if (path === '/visibility' && req.method === 'GET') {
+				return json(res, 200, { apps: await visibilityOf(claims, tenantId) });
+			}
+			if (path.startsWith('/api/admin/')) {
+				return isGlobalAdmin(claims)
+					? await admin(req, res, claims, path)
+					: json(res, 403, { error: 'only global admins' });
+			}
+			if (path.startsWith('/api/case') && hasRole(claims, 'consultant')) {
+				return await counsellor(req, res, claims, tenantId, path);
+			}
+			if ((path === '/api/me' || path.startsWith('/api/me/')) && roleOf(claims)) {
+				return await participant(req, res, claims, tenantId, path);
+			}
+			return json(res, path.startsWith('/api/') ? 403 : 404, { error: 'not allowed' });
+		} catch (error) {
+			if (error.status) {
+				return json(res, error.status, { error: error.message });
+			}
+			console.error(error);
+			return json(res, 500, { error: 'internal error' });
+		}
+	});
+};
