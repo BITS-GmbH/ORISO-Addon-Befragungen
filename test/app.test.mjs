@@ -5,7 +5,8 @@ import { createServer } from 'node:http';
 import { createApp } from '../src/app.mjs';
 import { createVerifier } from '../src/auth.mjs';
 import { createHost } from '../src/host.mjs';
-import { openStore } from '../src/store.mjs';
+import { createStore } from '../src/store.mjs';
+import { openTestPool } from './db.mjs';
 import { sample } from './fixtures.mjs';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -39,6 +40,7 @@ let hostCalls = [];
 let server;
 let hostServer;
 let base;
+let pool;
 
 const subOf = (authorization) =>
 	JSON.parse(Buffer.from(authorization.slice(7).split('.')[1], 'base64url').toString('utf8')).sub;
@@ -103,8 +105,9 @@ before(async () => {
 		audience: 'befragungen',
 		fetchImpl
 	});
+	pool = await openTestPool();
 	server = createApp({
-		store: openStore(':memory:'),
+		store: createStore(pool),
 		verify,
 		host: createHost({ url: hostUrl, fetchImpl, timeoutMs: 500 }),
 		now: () => clock
@@ -113,8 +116,9 @@ before(async () => {
 	base = `http://127.0.0.1:${server.address().port}`;
 });
 
-after(() => {
+after(async () => {
 	server.close();
+	await pool.end();
 	hostServer.closeAllConnections();
 	hostServer.close();
 });

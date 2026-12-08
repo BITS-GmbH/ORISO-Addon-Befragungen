@@ -10,7 +10,11 @@
 	},
 	"scripts": {
 		"start": "node src/server.mjs",
-		"test": "node --test",
-		"preview": "node dev/preview.mjs"
+		"test": "node --test --test-concurrency=1",
+		"preview": "node dev/preview.mjs",
+		"db:up": "docker compose up -d --wait mariadb"
+	},
+	"dependencies": {
+		"mariadb": "^3.5.5"
 	}
 }

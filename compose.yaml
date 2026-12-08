@@ -1,0 +1,21 @@
+# Local MariaDB for the preview (database befragungen) and the tests (befragungen_test, emptied by
+# the test run): docker compose up -d --wait (npm run db:up).
+services:
+  mariadb:
+    image: mariadb:11.4
+    environment:
+      MARIADB_ROOT_PASSWORD: root
+      MARIADB_DATABASE: befragungen
+      MARIADB_USER: befragungen
+      MARIADB_PASSWORD: befragungen
+    ports:
+      - '3308:3306'
+    healthcheck:
+      test: ['CMD', 'healthcheck.sh', '--connect', '--innodb_initialized']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    tmpfs:
+      - /var/lib/mysql
+    volumes:
+      - ./dev/mariadb-init.sql:/docker-entrypoint-initdb.d/init.sql:ro

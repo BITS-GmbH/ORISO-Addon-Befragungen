@@ -97,7 +97,7 @@ export const createApp = ({
 
 	/** Running evaluations addressed to this person. */
 	const evaluationsFor = async (claims) => {
-		const running = store.active('evaluation').filter((questionnaire) => isRunning(questionnaire, now()));
+		const running = (await store.active('evaluation')).filter((questionnaire) => isRunning(questionnaire, now()));
 		if (running.length === 0) {
 			return [];
 		}
@@ -122,12 +122,12 @@ export const createApp = ({
 	const itemsFor = async (claims, tenantId) => {
 		const items = [];
 		if (roleOf(claims) === 'asker') {
-			for (const assignment of store.assignmentsOfAsker(tenantId, claims.sub)) {
+			for (const assignment of await store.assignmentsOfAsker(tenantId, claims.sub)) {
 				const submitted = assignment.response?.status === 'submitted';
 				if (assignment.revokedAt && !submitted) {
 					continue;
 				}
-				const questionnaire = store.questionnaire(assignment.questionnaireId);
+				const questionnaire = await store.questionnaire(assignment.questionnaireId);
 				if (!questionnaire) {
 					continue;
 				}
@@ -143,7 +143,7 @@ export const createApp = ({
 			}
 		}
 		for (const questionnaire of await evaluationsFor(claims)) {
-			const response = store.responseOfEvaluation(questionnaire.id, claims.sub);
+			const response = await store.responseOfEvaluation(questionnaire.id, claims.sub);
 			items.push({
 				key: `e-${questionnaire.id}`,
 				...brief(questionnaire),
@@ -167,15 +167,15 @@ export const createApp = ({
 			return null;
 		}
 		if (match[1] === 'a') {
-			const assignment = store.assignment(match[2]);
+			const assignment = await store.assignment(match[2]);
 			if (!assignment || assignment.tenantId !== tenantId || assignment.askerId !== claims.sub || roleOf(claims) !== 'asker') {
 				return null;
 			}
-			const response = store.responseOfAssignment(assignment.id);
+			const response = await store.responseOfAssignment(assignment.id);
 			if (assignment.revokedAt && response?.status !== 'submitted') {
 				return null;
 			}
-			const questionnaire = store.questionnaire(assignment.questionnaireId);
+			const questionnaire = await store.questionnaire(assignment.questionnaireId);
 			if (!questionnaire) {
 				return null;
 			}
@@ -186,15 +186,15 @@ export const createApp = ({
 				assignment,
 				response,
 				revision,
-				definition: store.definitionAt(questionnaire.id, revision),
+				definition: await store.definitionAt(questionnaire.id, revision),
 				editable: response?.status !== 'submitted'
 			};
 		}
-		const questionnaire = store.questionnaire(match[2]);
+		const questionnaire = await store.questionnaire(match[2]);
 		if (!questionnaire || questionnaire.kind !== 'evaluation') {
 			return null;
 		}
-		const response = store.responseOfEvaluation(questionnaire.id, claims.sub);
+		const response = await store.responseOfEvaluation(questionnaire.id, claims.sub);
 		const running = isRunning(questionnaire, now());
 		if (running) {
 			const addressed = (await evaluationsFor(claims)).some((candidate) => candidate.id === questionnaire.id);
@@ -211,7 +211,7 @@ export const createApp = ({
 			assignment: null,
 			response,
 			revision,
-			definition: store.definitionAt(questionnaire.id, revision),
+			definition: await store.definitionAt(questionnaire.id, revision),
 			editable: running && response?.status !== 'submitted' && response?.status !== 'declined'
 		};
 	};
@@ -262,7 +262,7 @@ export const createApp = ({
 		const action = match[2];
 		if (!action && req.method === 'GET') {
 			if (item.assignment && !item.assignment.openedAt) {
-				store.markOpened(item.assignment.id, nowIso());
+				await store.markOpened(item.assignment.id, nowIso());
 			}
 			return json(res, 200, {
 				key: match[1],
@@ -283,7 +283,7 @@ export const createApp = ({
 			const body = await readJson(req);
 			const answers = cleanAnswers(item.definition, body.answers);
 			const page = Number.isInteger(body.page) && body.page >= 0 ? body.page : 0;
-			const saved = store.saveResponse(
+			const saved = await store.saveResponse(
 				item.response,
 				responseKey(claims, tenantId, item),
 				{ status: 'draft', answers, page, metadata: item.response?.metadata ?? {} },
@@ -298,7 +298,7 @@ export const createApp = ({
 			if (missing.length > 0) {
 				return json(res, 422, { error: 'missing', missing, answers });
 			}
-			const saved = store.saveResponse(
+			const saved = await store.saveResponse(
 				item.response,
 				responseKey(claims, tenantId, item),
 				{ status: 'submitted', answers, page: 0, metadata: await metadataFor(claims, item) },
@@ -317,7 +317,7 @@ export const createApp = ({
 			if (item.kind !== 'evaluation') {
 				return json(res, 400, { error: 'only evaluations can be declined' });
 			}
-			store.saveResponse(
+			await store.saveResponse(
 				item.response,
 				responseKey(claims, tenantId, item),
 				{ status: 'declined', answers: {}, page: 0, metadata: {} },
@@ -331,27 +331,26 @@ export const createApp = ({
 	// -------------------------------------------------------------------------------------------
 	// Counsellors in a case
 
-	const caseState = (tenantId, askerId) => {
-		const assignments = store.assignmentsOfAsker(tenantId, askerId).flatMap((assignment) => {
-			const questionnaire = store.questionnaire(assignment.questionnaireId);
-			return questionnaire
-				? [
-						{
-							id: assignment.id,
-							questionnaireId: questionnaire.id,
-							title: titleOf(questionnaire),
-							releasedAt: assignment.releasedAt,
-							openedAt: assignment.openedAt,
-							revokedAt: assignment.revokedAt,
-							status: itemStatus(assignment.response, assignment.openedAt),
-							updatedAt: assignment.response?.updatedAt ?? null,
-							submittedAt: assignment.response?.submittedAt ?? null
-						}
-					]
-				: [];
-		});
+	const caseState = async (tenantId, askerId) => {
+		const assignments = [];
+		for (const assignment of await store.assignmentsOfAsker(tenantId, askerId)) {
+			const questionnaire = await store.questionnaire(assignment.questionnaireId);
+			if (questionnaire) {
+				assignments.push({
+					id: assignment.id,
+					questionnaireId: questionnaire.id,
+					title: titleOf(questionnaire),
+					releasedAt: assignment.releasedAt,
+					openedAt: assignment.openedAt,
+					revokedAt: assignment.revokedAt,
+					status: itemStatus(assignment.response, assignment.openedAt),
+					updatedAt: assignment.response?.updatedAt ?? null,
+					submittedAt: assignment.response?.submittedAt ?? null
+				});
+			}
+		}
 		return {
-			instruments: store.active('instrument').map(brief),
+			instruments: (await store.active('instrument')).map(brief),
 			assignments: assignments.filter((assignment) => !assignment.revokedAt || assignment.status === 'submitted')
 		};
 	};
@@ -359,7 +358,7 @@ export const createApp = ({
 	const counsellor = async (req, res, claims, tenantId, path) => {
 		const preview = /^\/api\/case\/preview\/([A-Za-z0-9]+)$/.exec(path);
 		if (preview && req.method === 'GET') {
-			const questionnaire = store.questionnaire(preview[1]);
+			const questionnaire = await store.questionnaire(preview[1]);
 			if (!questionnaire || questionnaire.kind !== 'instrument' || questionnaire.status !== 'active') {
 				return json(res, 404, { error: 'not found' });
 			}
@@ -369,11 +368,11 @@ export const createApp = ({
 			return json(res, 400, { error: 'no client context' });
 		}
 		if (path === '/api/case' && req.method === 'GET') {
-			return json(res, 200, caseState(tenantId, claims.askerId));
+			return json(res, 200, await caseState(tenantId, claims.askerId));
 		}
 		if (path === '/api/case/assignments' && req.method === 'POST') {
 			const body = await readJson(req);
-			const questionnaire = store.questionnaire(String(body.questionnaireId ?? ''));
+			const questionnaire = await store.questionnaire(String(body.questionnaireId ?? ''));
 			if (!questionnaire || questionnaire.kind !== 'instrument' || questionnaire.status !== 'active') {
 				return json(res, 404, { error: 'not found' });
 			}
@@ -385,7 +384,7 @@ export const createApp = ({
 					return json(res, 409, { error: 'dpa', message: 'Der Träger hat den aktuellen AVV nicht bestätigt.' });
 				}
 			}
-			const { assignment, created } = store.release({
+			const { assignment, created } = await store.release({
 				questionnaireId: questionnaire.id,
 				tenantId,
 				askerId: claims.askerId,
@@ -401,18 +400,18 @@ export const createApp = ({
 					host.notify(claims, releaseNotification(isInformal(claims), title))
 				]);
 			}
-			return json(res, created ? 201 : 200, { id: assignment.id, created, ...caseState(tenantId, claims.askerId) });
+			return json(res, created ? 201 : 200, { id: assignment.id, created, ...(await caseState(tenantId, claims.askerId)) });
 		}
 		const one = /^\/api\/case\/assignments\/([A-Za-z0-9]+)$/.exec(path);
 		if (!one) {
 			return json(res, 404, { error: 'not found' });
 		}
-		const assignment = store.assignment(one[1]);
+		const assignment = await store.assignment(one[1]);
 		if (!assignment || assignment.tenantId !== tenantId || assignment.askerId !== claims.askerId) {
 			return json(res, 404, { error: 'not found' });
 		}
-		const response = store.responseOfAssignment(assignment.id);
-		const questionnaire = store.questionnaire(assignment.questionnaireId);
+		const response = await store.responseOfAssignment(assignment.id);
+		const questionnaire = await store.questionnaire(assignment.questionnaireId);
 		if (req.method === 'GET') {
 			const submitted = response?.status === 'submitted';
 			return json(res, 200, {
@@ -422,7 +421,7 @@ export const createApp = ({
 				releasedAt: assignment.releasedAt,
 				submittedAt: response?.submittedAt ?? null,
 				// Answers are read once submitted; a draft is the client's until they send it.
-				definition: submitted ? store.definitionAt(questionnaire.id, response.revision) : null,
+				definition: submitted ? await store.definitionAt(questionnaire.id, response.revision) : null,
 				answers: submitted ? response.answers : null
 			});
 		}
@@ -430,10 +429,10 @@ export const createApp = ({
 			if (response?.status === 'submitted') {
 				return json(res, 409, { error: 'submitted', message: 'Ein ausgefüllter Fragebogen bleibt erhalten.' });
 			}
-			if (store.revoke(assignment.id, nowIso())) {
+			if (await store.revoke(assignment.id, nowIso())) {
 				await host?.audit(claims, revokedAudit(titleOf(questionnaire)));
 			}
-			return json(res, 200, caseState(tenantId, claims.askerId));
+			return json(res, 200, await caseState(tenantId, claims.askerId));
 		}
 		return json(res, 405, { error: 'method not allowed' });
 	};
@@ -466,9 +465,9 @@ export const createApp = ({
 	const blocking = (problems) =>
 		problems.filter((problem) => problem === 'Der Titel fehlt.' || problem.startsWith('Der Zeitraum'));
 
-	const detail = (questionnaire) => ({
+	const detail = async (questionnaire) => ({
 		...questionnaire,
-		used: store.isUsed(questionnaire.id),
+		used: await store.isUsed(questionnaire.id),
 		problems: [
 			...cleanDefinition(questionnaire.definition, shortId).problems,
 			...(questionnaire.kind === 'evaluation' ? cleanAudience(questionnaire.audience).problems : [])
@@ -478,7 +477,7 @@ export const createApp = ({
 	const admin = async (req, res, claims, path) => {
 		if (path === '/api/admin/questionnaires' && req.method === 'GET') {
 			return json(res, 200, {
-				questionnaires: store.questionnaires().map((questionnaire) => ({
+				questionnaires: (await store.questionnaires()).map((questionnaire) => ({
 					...brief(questionnaire),
 					status: questionnaire.status,
 					running: questionnaire.kind === 'evaluation' ? isRunning(questionnaire, now()) : null,
@@ -501,20 +500,20 @@ export const createApp = ({
 			if (blocking(problems).length > 0) {
 				return json(res, 422, { error: 'invalid', problems });
 			}
-			const created = store.createQuestionnaire({ kind: body.kind, ...settings, by: claims.sub, at: nowIso() });
-			return json(res, 201, detail(created));
+			const created = await store.createQuestionnaire({ kind: body.kind, ...settings, by: claims.sub, at: nowIso() });
+			return json(res, 201, await detail(created));
 		}
 		const match = /^\/api\/admin\/questionnaires\/([A-Za-z0-9]+)(\/status|\/results|\/export)?$/.exec(path);
 		if (!match) {
 			return json(res, 404, { error: 'not found' });
 		}
-		const questionnaire = store.questionnaire(match[1]);
+		const questionnaire = await store.questionnaire(match[1]);
 		if (!questionnaire) {
 			return json(res, 404, { error: 'not found' });
 		}
 		const action = match[2];
 		if (!action && req.method === 'GET') {
-			return json(res, 200, detail(questionnaire));
+			return json(res, 200, await detail(questionnaire));
 		}
 		if (!action && req.method === 'PUT') {
 			const body = await readJson(req);
@@ -523,10 +522,10 @@ export const createApp = ({
 			if (blocking(problems).length > 0 || (questionnaire.status !== 'draft' && problems.length > 0)) {
 				return json(res, 422, { error: 'invalid', problems });
 			}
-			return json(res, 200, detail(store.updateQuestionnaire(questionnaire.id, { ...settings, at: nowIso() })));
+			return json(res, 200, await detail(await store.updateQuestionnaire(questionnaire.id, { ...settings, at: nowIso() })));
 		}
 		if (!action && req.method === 'DELETE') {
-			if (!store.deleteQuestionnaire(questionnaire.id)) {
+			if (!(await store.deleteQuestionnaire(questionnaire.id))) {
 				return json(res, 409, { error: 'used', message: 'Es gibt schon Freigaben oder Antworten. Beenden statt löschen.' });
 			}
 			res.writeHead(204);
@@ -538,30 +537,30 @@ export const createApp = ({
 				return json(res, 400, { error: 'status must be active or closed' });
 			}
 			if (body.status === 'active') {
-				const { problems } = detail(questionnaire);
+				const { problems } = await detail(questionnaire);
 				if (problems.length > 0) {
 					return json(res, 422, { error: 'invalid', problems });
 				}
 			}
-			const updated = store.setStatus(questionnaire.id, body.status, nowIso());
+			const updated = await store.setStatus(questionnaire.id, body.status, nowIso());
 			await host?.audit(claims, (body.status === 'active' ? publishedAudit : closedAudit)(titleOf(questionnaire)));
-			return json(res, 200, detail(updated));
+			return json(res, 200, await detail(updated));
 		}
 		if (action === '/results' && req.method === 'GET') {
-			const responses = store.submittedResponses(questionnaire.id);
+			const responses = await store.submittedResponses(questionnaire.id);
 			return json(res, 200, {
 				id: questionnaire.id,
 				title: titleOf(questionnaire),
 				kind: questionnaire.kind,
 				revision: questionnaire.revision,
 				submitted: responses.length,
-				counts: store.questionnaires().find((candidate) => candidate.id === questionnaire.id)?.counts ?? null,
+				counts: (await store.questionnaires()).find((candidate) => candidate.id === questionnaire.id)?.counts ?? null,
 				questions: summarize(questionnaire.definition, responses)
 			});
 		}
 		if (action === '/export' && req.method === 'GET') {
-			const responses = store.submittedResponses(questionnaire.id);
-			const csv = toCsv({ questionnaire, revisions: store.revisions(questionnaire.id), responses });
+			const responses = await store.submittedResponses(questionnaire.id);
+			const csv = toCsv({ questionnaire, revisions: await store.revisions(questionnaire.id), responses });
 			await host?.audit(claims, exportedAudit(titleOf(questionnaire), responses.length));
 			const name = `befragung-${questionnaire.id}-${nowIso().slice(0, 10)}.csv`;
 			return send(res, 200, 'text/csv; charset=utf-8', csv, {
@@ -589,7 +588,7 @@ export const createApp = ({
 		}
 		apps[CASE_APP] =
 			role === 'consultant' &&
-			(store.active('instrument').length > 0 || (claims.askerId && store.assignmentsOfAsker(tenantId, claims.askerId).length > 0))
+			((await store.active('instrument')).length > 0 || (claims.askerId && (await store.assignmentsOfAsker(tenantId, claims.askerId)).length > 0))
 				? { visible: true }
 				: { visible: false };
 		apps[EDITOR_APP] = { visible: isGlobalAdmin(claims) };
@@ -627,7 +626,7 @@ export const createApp = ({
 				}
 				const event = await readJson(req);
 				if (event.type === 'user.deleted' && typeof event.userId === 'string' && event.userId) {
-					const removed = store.deleteUser(event.userId);
+					const removed = await store.deleteUser(event.userId);
 					console.log(`lifecycle ${event.id} user.deleted: ${removed} row(s)`);
 				}
 				res.writeHead(204);
@@ -637,7 +636,7 @@ export const createApp = ({
 				if (!hasRole(claims, SERVICE_ROLE) || Number(url.searchParams.get('tenantId')) !== tenantId) {
 					return json(res, 403, { error: 'forbidden' });
 				}
-				return json(res, 200, { values: store.statistics(tenantId) });
+				return json(res, 200, { values: await store.statistics(tenantId) });
 			}
 			if (path === '/visibility' && req.method === 'GET') {
 				return json(res, 200, { apps: await visibilityOf(claims, tenantId) });

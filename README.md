@@ -60,7 +60,9 @@ Two uses, agreed with delphi on 2026-12-08:
   decides what the export may contain. Free text that could start a formula is prefixed with `'`.
 - Deletion: `user.deleted` removes everything a person answered or was given; deleted
   counsellors and admins are replaced in `released_by` / `created_by`.
-- Data: SQLite (`node:sqlite`) in `DATA_FILE` (default `/data/befragungen.db`).
+- Data: MariaDB, own schema `befragungen` in the platform's MariaDB (created by a job in the infra,
+  like the other add-ons). The service applies the numbered SQL migrations in `src/db/migrations`
+  at start, under a named lock (same scheme as the Beratungstools add-on).
 - UI: `ui/entry.js` routes by slot to `participant.js`, `case.js`, `admin.js`; `runner.js` fills
   in a questionnaire and lists answers. No build step, React from the host
   (`globalThis.__ORISO_ADDON_SHARED__`), colours from the Träger's `--m3-*` tokens.
@@ -83,15 +85,17 @@ Two uses, agreed with delphi on 2026-12-08:
 ## Development
 
 ```sh
-npm test          # Node 24
-npm run preview   # http://localhost:5180: real backend in memory with example questionnaires;
+npm install
+npm run db:up     # MariaDB on localhost:3308 (compose.yaml): befragungen and befragungen_test
+npm test          # Node 24, against befragungen_test (TEST_DATABASE_URL)
+npm run preview   # http://localhost:5180: real backend on befragungen with example questionnaires;
                   # switch between counsellor + client, counsellor evaluation and global admin
 ```
 
 | Variable | Default | |
 |---|---|---|
 | `ADDONSERVICE_URL` | `http://addonservice:8090` | JWKS and host API |
-| `DATA_FILE` | `/data/befragungen.db` | |
+| `DATABASE_URL` | (required) | `mariadb://user:password@host:3306/befragungen` |
 | `GLOBAL_TENANT_ID` | `0` | Tenant whose `tenant-admin`s are global admins |
 | `PORT` | `8080` | |
 
