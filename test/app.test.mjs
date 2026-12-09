@@ -150,11 +150,14 @@ describe('public files', () => {
 			[
 				['participate', ['asker.navigation', 'consultant.navigation']],
 				['case', ['consultant.session', 'consultant.asker-profile']],
-				['editor', ['admin.page']]
+				['editor', ['admin.navigation', 'admin.page']]
 			]
 		);
 		assert.match((await call('/ui/entry.js')).body, /export async function mount/);
 		assert.match((await call('/ui/survey.mjs')).body, /export const cleanDefinition/);
+		const icon = await fetch(`${base}/ui/icons/editor.svg`);
+		assert.equal(icon.status, 200);
+		assert.equal(icon.headers.get('content-type'), 'image/svg+xml');
 		assert.equal((await call('/health')).body.status, 'UP');
 		assert.equal((await call('/api/me')).status, 401);
 	});

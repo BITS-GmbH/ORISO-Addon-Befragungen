@@ -12,14 +12,15 @@ const roots = new Map();
 function Befragungen(props) {
 	const style = useMemo(() => ({ ...(props.theme ?? {}) }), [props.theme]);
 	let view;
-	if (props.slot === 'admin.page') {
+	const admin = props.slot === 'admin.page' || props.slot === 'admin.navigation';
+	if (admin) {
 		view = h(AdminView, props);
 	} else if (props.slot === 'consultant.session' || props.slot === 'consultant.asker-profile') {
 		view = h(CaseView, { key: props.sessionId ?? props.askerId, ...props });
 	} else {
 		view = h(ParticipantView, props);
 	}
-	return h('div', { className: props.slot === 'admin.page' ? 'bf' : 'bf bf--narrow', style }, view);
+	return h('div', { className: admin ? 'bf' : 'bf bf--narrow', style }, view);
 }
 
 export async function mount(props) {

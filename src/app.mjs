@@ -55,7 +55,8 @@ export const UI_FILES = {
 	'/ui/case.js': new URL('../ui/case.js', import.meta.url),
 	'/ui/admin.js': new URL('../ui/admin.js', import.meta.url),
 	'/ui/styles.js': new URL('../ui/styles.js', import.meta.url),
-	'/ui/survey.mjs': new URL('./survey.mjs', import.meta.url)
+	'/ui/survey.mjs': new URL('./survey.mjs', import.meta.url),
+	'/ui/icons/editor.svg': new URL('../ui/icons/editor.svg', import.meta.url)
 };
 
 const shortId = () => randomUUID().replace(/-/g, '').slice(0, 10);
@@ -612,7 +613,8 @@ export const createApp = ({
 				return json(res, 200, { status: 'UP' });
 			}
 			if (Object.hasOwn(uiFiles, path)) {
-				return send(res, 200, 'text/javascript; charset=utf-8', await readFile(uiFiles[path]), {
+				const type = path.endsWith('.svg') ? 'image/svg+xml' : 'text/javascript; charset=utf-8';
+				return send(res, 200, type, await readFile(uiFiles[path]), {
 					'Cache-Control': 'no-cache'
 				});
 			}

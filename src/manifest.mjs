@@ -48,8 +48,10 @@ export const manifest = {
 				de: 'Fragebögen und Evaluationen erstellen, Ergebnisse ansehen und exportieren (globale Admins).',
 				en: 'Build questionnaires and evaluations, see and export results (global admins).'
 			},
-			slots: ['admin.page'],
+			// Its own entry in ORISO-Admin's navigation; ORISO-Admin without that slot shows the tab.
+			slots: ['admin.navigation', 'admin.page'],
 			admin: 'platform',
+			icon: '/ui/icons/editor.svg',
 			visibility: 'dynamic'
 		}
 	],

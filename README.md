@@ -17,7 +17,7 @@ Two uses, agreed with delphi on 2026-12-08:
 | Client | own page (`asker.navigation`) | Released questionnaires and evaluations addressed to them: fill in page by page, drafts saved on the way, review, send; earlier answers read only |
 | Counsellor | own page (`consultant.navigation`) | Evaluations addressed to counsellors |
 | Counsellor | case view (`consultant.session`), client profile (`consultant.asker-profile`) | Release a questionnaire or withdraw an unfinished release, follow its state, read submitted answers; preview without saving |
-| Global admin | ORISO-Admin (`admin.page`) | Editor for questionnaires and evaluations (pages, question types, conditions, audience, period), publish and close, results per question, CSV export |
+| Global admin | ORISO-Admin (`admin.navigation`, `admin.page` on older hosts) | Editor for questionnaires and evaluations (pages, question types, conditions, audience, period), publish and close, results per question, CSV export |
 
 ## The questionnaire model (`src/survey.mjs`, shared with the UI)
 
