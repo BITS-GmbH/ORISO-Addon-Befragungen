@@ -154,6 +154,15 @@ describe('public files', () => {
 			]
 		);
 		assert.match((await call('/ui/entry.js')).body, /export async function mount/);
+		assert.match(manifest.ui, /^\/ui\/[A-Za-z0-9._-]+\/entry\.js$/);
+		const versioned = await fetch(`${base}${manifest.ui}`);
+		assert.equal(versioned.status, 200);
+		assert.match(versioned.headers.get('cache-control'), /immutable/);
+		assert.match(await versioned.text(), /export async function mount/);
+		const editor = manifest.apps.find((app) => app.id === 'editor');
+		assert.equal((await fetch(`${base}${editor.icon}`)).headers.get('content-type'), 'image/svg+xml');
+		assert.notEqual((await fetch(`${base}/ui/x/%2e%2e/store.mjs`)).status, 200);
+		assert.notEqual((await fetch(`${base}/ui/x/y/entry.js`)).status, 200);
 		assert.match((await call('/ui/survey.mjs')).body, /export const cleanDefinition/);
 		const icon = await fetch(`${base}/ui/icons/editor.svg`);
 		assert.equal(icon.status, 200);

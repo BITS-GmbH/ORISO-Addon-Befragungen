@@ -7,13 +7,21 @@ export const CASE_APP = 'case';
 /** Global admins build questionnaires and evaluations, see results and export them. */
 export const EDITOR_APP = 'editor';
 
+/**
+ * The build of this image (`0.1.0-<commit>`, set by the image build). It is the manifest version and
+ * part of every UI path: a CDN in front of ORISO may keep UI files for hours whatever the add-on
+ * says, and the modules `entry.js` imports carry no version of their own, so each build gets URLs
+ * of its own instead.
+ */
+export const BUILD = (process.env.ADDON_VERSION || '0.1.0-dev').replace(/[^A-Za-z0-9._-]/g, '') || '0.1.0-dev';
+
 export const manifest = {
 	name: NAME,
-	version: '0.1.0',
+	version: BUILD,
 	contract: 'oriso-addon/v1',
 	readme: 'https://raw.githubusercontent.com/BITS-GmbH/ORISO-Addon-Befragungen/main/docs/README.md',
 	react: '^19',
-	ui: '/ui/entry.js',
+	ui: `/ui/${BUILD}/entry.js`,
 	events: ['user.deleted'],
 	stats: [
 		{ id: 'released', label: { de: 'Fragebögen freigegeben', en: 'Questionnaires released' }, type: 'count' },
@@ -51,7 +59,7 @@ export const manifest = {
 			// Its own entry in ORISO-Admin's navigation; ORISO-Admin without that slot shows the tab.
 			slots: ['admin.navigation', 'admin.page'],
 			admin: 'platform',
-			icon: '/ui/icons/editor.svg',
+			icon: `/ui/${BUILD}/icons/editor.svg`,
 			visibility: 'dynamic'
 		}
 	],

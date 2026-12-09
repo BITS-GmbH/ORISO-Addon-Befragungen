@@ -48,4 +48,5 @@ jobs:
         with:
           context: .
           push: true
+          build-args: ADDON_VERSION=${{ steps.vars.outputs.tag }}
           tags: harbor.mybits.dev/digisucht/addon-befragungen:${{ steps.vars.outputs.tag }}

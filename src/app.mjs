@@ -59,6 +59,19 @@ export const UI_FILES = {
 	'/ui/icons/editor.svg': new URL('../ui/icons/editor.svg', import.meta.url)
 };
 
+/**
+ * The UI file of a request path: `/ui/<file>` or, as the manifest points to it, `/ui/<build>/<file>`.
+ * Any build segment is accepted, so a page that still runs an older build gets the files it asks for.
+ */
+const uiFileOf = (path, uiFiles) => {
+	if (Object.hasOwn(uiFiles, path)) {
+		return { path, versioned: false };
+	}
+	const match = /^\/ui\/[A-Za-z0-9._-]+(\/.+)$/.exec(path);
+	const plain = match ? `/ui${match[1]}` : null;
+	return plain && Object.hasOwn(uiFiles, plain) ? { path: plain, versioned: true } : null;
+};
+
 const shortId = () => randomUUID().replace(/-/g, '').slice(0, 10);
 
 const isoOrNull = (value) => {
@@ -612,10 +625,12 @@ export const createApp = ({
 			if (path === '/health') {
 				return json(res, 200, { status: 'UP' });
 			}
-			if (Object.hasOwn(uiFiles, path)) {
-				const type = path.endsWith('.svg') ? 'image/svg+xml' : 'text/javascript; charset=utf-8';
-				return send(res, 200, type, await readFile(uiFiles[path]), {
-					'Cache-Control': 'no-cache'
+			const uiFile = uiFileOf(path, uiFiles);
+			if (uiFile) {
+				const type = uiFile.path.endsWith('.svg') ? 'image/svg+xml' : 'text/javascript; charset=utf-8';
+				return send(res, 200, type, await readFile(uiFiles[uiFile.path]), {
+					// Below a build path a file never changes; the unversioned paths are for local tools.
+					'Cache-Control': uiFile.versioned ? 'public, max-age=31536000, immutable' : 'no-cache'
 				});
 			}
 
