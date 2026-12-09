@@ -49,6 +49,7 @@ export const manifest = {
 				en: 'Build questionnaires and evaluations, see and export results (global admins).'
 			},
 			slots: ['admin.page'],
+			admin: 'platform',
 			visibility: 'dynamic'
 		}
 	],

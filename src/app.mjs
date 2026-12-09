@@ -89,8 +89,14 @@ export const createApp = ({
 	const participants = createParticipants({ host, now });
 	const nowIso = () => new Date(now()).toISOString();
 
-	/** Global admins: Träger admins of the platform tenant, like the AddonService's SuperAdmin. */
-	const isGlobalAdmin = (claims) => hasRole(claims, 'tenant-admin') && Number(claims.tenantId) === globalTenantId;
+	/**
+	 * Global admins: the AddonService says so in `adminLevel`. Older AddonServices send no level;
+	 * then, like their SuperAdmin rule, a Träger admin of the platform tenant.
+	 */
+	const isGlobalAdmin = (claims) =>
+		claims.adminLevel != null
+			? claims.adminLevel === 'platform'
+			: hasRole(claims, 'tenant-admin') && Number(claims.tenantId) === globalTenantId;
 
 	// -------------------------------------------------------------------------------------------
 	// What a participant has to fill in

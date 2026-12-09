@@ -35,8 +35,11 @@ Two uses, agreed with delphi on 2026-12-08:
 
 - The AddonService forwards `/service/addons/befragungen/api/**` to `/api/**` with its own
   short-lived token, verified against the AddonService JWKS (`src/auth.mjs`).
-- **Global admin** = role `tenant-admin` in the platform tenant (`tenantId` 0, `GLOBAL_TENANT_ID`),
-  the same rule as the AddonService's SuperAdmin. Träger admins get 403 and do not see the app.
+- **Global admin** = `adminLevel: "platform"` in the AddonService token. The editor is a platform
+  admin page (`"admin": "platform"`): the AddonService lists it for SuperAdmins once the add-on is
+  on globally. Older AddonServices send no `adminLevel`; then a `tenant-admin` in the platform
+  tenant (`tenantId` 0, `GLOBAL_TENANT_ID`) counts, and the add-on must have a mode other than
+  `OFF` for tenant 0 (e.g. `ON_HIDDEN`). Träger admins get 403 and do not see the app.
 - API
   - Participants: `GET /api/me`, `GET`/`PUT /api/me/{key}` (draft), `POST /api/me/{key}/submit`,
     `POST /api/me/{key}/decline` (evaluations). Keys: `a-<assignment>` for released
@@ -78,8 +81,6 @@ Two uses, agreed with delphi on 2026-12-08:
 - **Reminders** for unfinished questionnaires: same limitation, needs a host-side trigger.
 - **Anonymisation of the export** and which metadata it may hold: delphi.
 - **Permission per admin level** for evaluations (tender): today only global admins.
-- **Global admins through the gateway:** the AddonService checks enablement for the caller's
-  Träger; for the platform tenant (0) the add-on must be enabled there, to be checked on digios.
 - The three real questionnaires from delphi; `dev/examples.mjs` has placeholders.
 
 ## Development

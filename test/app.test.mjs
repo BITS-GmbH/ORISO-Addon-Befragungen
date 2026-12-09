@@ -27,6 +27,8 @@ const token = (claims) => {
 
 const globalAdmin = token({ sub: 'admin-0', roles: ['tenant-admin'], tenantId: 0 });
 const tenantAdmin = token({ sub: 'admin-1', roles: ['tenant-admin'], tenantId: 1 });
+const platformAdmin = token({ sub: 'admin-2', roles: ['tenant-admin'], tenantId: 0, adminLevel: 'platform' });
+const levelTenantAdmin = token({ sub: 'admin-3', roles: ['tenant-admin'], tenantId: 0, adminLevel: 'tenant' });
 const askerToken = (sub, tenantId = 1) => token({ sub, roles: ['user'], tenantId });
 const counsellorFor = (askerId, sub = 'consultant-1') =>
 	token({ sub, roles: ['consultant'], askerId, sessionId: 9, agencyId: 3 });
@@ -166,6 +168,11 @@ describe('administration', () => {
 		const visibility = (await call('/visibility', { auth: globalAdmin })).body.apps;
 		assert.deepEqual(visibility.editor, { visible: true });
 		assert.deepEqual((await call('/visibility', { auth: tenantAdmin })).body.apps.editor, { visible: false });
+	});
+
+	it('follows the admin level of the AddonService when it sends one', async () => {
+		assert.equal((await call('/api/admin/questionnaires', { auth: platformAdmin })).status, 200);
+		assert.equal((await call('/api/admin/questionnaires', { auth: levelTenantAdmin })).status, 403);
 	});
 
 	it('saves incomplete drafts but publishes only complete questionnaires', async () => {
