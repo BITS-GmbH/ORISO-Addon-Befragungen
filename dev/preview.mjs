@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { createApp } from '../src/app.mjs';
 import { migrate } from '../src/db/migrate.mjs';
 import { openPool } from '../src/db/pool.mjs';
+import { seedPresets } from '../src/presets/index.mjs';
 import { createStore } from '../src/store.mjs';
 import { cleanDefinition } from '../src/survey.mjs';
 import { exampleEvaluation, exampleInstrument } from './examples.mjs';
@@ -31,6 +32,7 @@ if ((await store.questionnaires()).length === 0) {
 	});
 	await store.setStatus(evaluation.id, 'active');
 }
+await seedPresets(store);
 
 const verify = async (authorization) => {
 	const token = authorization?.startsWith('Bearer ') ? authorization.slice(7) : null;

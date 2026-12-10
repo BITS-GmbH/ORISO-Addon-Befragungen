@@ -127,6 +127,19 @@ button.bf-item:hover { border-color: var(--bf-primary); background: var(--bf-pri
 .bf-choice:hover { background: var(--bf-surface-low); }
 .bf-choice input { margin: 3px 0 0; width: 18px; height: 18px; accent-color: var(--bf-primary); flex: none; }
 .bf-choice--checked { border-color: var(--bf-primary); background: var(--bf-primary-soft); }
+.bf-other { margin: -2px 0 4px 40px; width: calc(100% - 40px); }
+.bf-matrix { display: flex; flex-direction: column; gap: 14px; }
+.bf-matrix__row { display: flex; flex-direction: column; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--bf-outline-soft); }
+.bf-matrix__row:last-child { border-bottom: 0; padding-bottom: 0; }
+.bf-matrix__label { font-size: 15px; }
+.bf-matrix__options { display: flex; flex-wrap: wrap; gap: 6px; }
+.bf-choice--pill { align-items: center; padding: 6px 12px; border-radius: 999px; font-size: 14px; }
+.bf-choice--pill input { margin: 0; }
+.bf-slider input { width: 100%; accent-color: var(--bf-primary); }
+.bf-slider--untouched input { opacity: 0.5; }
+.bf-slider__labels { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--bf-muted); }
+.bf-slider__value { font-weight: 700; color: var(--bf-text); }
+.bf-slider--untouched .bf-slider__value { font-weight: 400; font-style: italic; color: var(--bf-muted); }
 .bf-saved { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--bf-muted); }
 .bf-saved svg { width: 16px; height: 16px; }
 .bf-saved--error { color: var(--bf-error); }
@@ -140,6 +153,8 @@ button.bf-item:hover { border-color: var(--bf-primary); background: var(--bf-pri
 .bf-answers__page:first-child { margin-top: 0; }
 .bf-answers dt { font-weight: 600; margin-top: 8px; }
 .bf-answers dd { margin: 0; padding: 6px 12px; border-left: 3px solid var(--bf-primary); background: var(--bf-surface-low); border-radius: 0 8px 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bf-answers__rows { margin: 0; padding-left: 18px; }
+.bf-answers__rows .bf-empty { color: var(--bf-muted); font-style: italic; }
 .bf-answers dd.bf-empty { color: var(--bf-muted); border-left-color: var(--bf-outline-soft); font-style: italic; }
 
 /* Admin */
@@ -161,7 +176,15 @@ button.bf-item:hover { border-color: var(--bf-primary); background: var(--bf-pri
 .bf-q-card__head { display: flex; align-items: center; gap: 8px; }
 .bf-q-card__head .bf-overline { flex: 1 1 auto; }
 .bf-option-row { display: flex; gap: 6px; align-items: center; }
+.bf-option { display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; border-bottom: 1px dashed var(--bf-outline-soft); }
+.bf-option-extra { gap: 12px; padding-left: 4px; font-size: 13px; }
+.bf-input--code { width: 72px; flex: none; }
+.bf-input--variable { width: 220px; flex: none; padding: 6px 10px; font-size: 13px; }
+.bf-details { border: 1px solid var(--bf-outline-soft); border-radius: 10px; padding: 8px 12px; }
+.bf-details > summary { cursor: pointer; font-size: 14px; font-weight: 600; }
+.bf-details[open] > summary { margin-bottom: 10px; }
 .bf-condition { padding: 10px 12px; border-radius: 10px; background: var(--bf-primary-soft); }
+.bf-condition .bf-row > .bf-select.bf-grow { width: auto; flex: 1 1 200px; min-width: 0; }
 .bf-bars { display: flex; flex-direction: column; gap: 6px; }
 .bf-bar { display: grid; grid-template-columns: minmax(120px, 2fr) 3fr auto; gap: 10px; align-items: center; }
 .bf-bar__track { height: 12px; border-radius: 999px; background: var(--bf-surface-high); overflow: hidden; }

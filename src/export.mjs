@@ -1,7 +1,8 @@
-// CSV export of the submitted responses of one questionnaire, one row per response, for Excel
-// (semicolons, UTF-8 with BOM). Not anonymised yet: delphi still decides what the export may contain.
+// CSV export of the submitted responses of one questionnaire, one row per response, UTF-8 with BOM
+// for Excel. Two forms: readable (question texts and answer texts) and coded (variable names and
+// answer codes, for statistics). Not anonymised yet: delphi still decides what the export may contain.
 
-import { formatAnswer, isAnswerable, questionsOf } from './survey.mjs';
+import { QUESTION_TYPES, formatAnswer, isAnswerable, otherKey, questionsOf, visibility } from './survey.mjs';
 import { ROLES } from './audience.mjs';
 
 const FORMULA = /^[=+\-@\t\r]/;
@@ -67,10 +68,159 @@ export const toCsv = ({ questionnaire, revisions, responses }) => {
 				if (!question) {
 					return '';
 				}
-				const text = formatAnswer(question, response.answers?.[column.id]);
+				const text = formatAnswer(question, response.answers?.[column.id], response.answers);
 				return question.type === 'text' || question.type === 'textarea' ? safeText(text) : text;
 			})
 		];
 	});
 	return `﻿${[header, ...rows].map((row) => row.map(cell).join(';')).join('\r\n')}\r\n`;
 };
+
+// ---------------------------------------------------------------------------------------------
+// Coded export
+
+const MISSING_KIND = { choice: 'choice', choices: 'multi', matrix: 'choice', number: 'number', text: 'text', date: 'text' };
+
+/** The code of an option: its own, or its position counted from 1. */
+const optionCode = (question, optionId) => {
+	const index = question.options.findIndex((option) => option.id === optionId);
+	return index < 0 ? '' : (question.options[index].code ?? String(index + 1));
+};
+
+/**
+ * The export columns of one question. Each column has a name and `value(answers, shown, missing)`,
+ * where `missing` is the code for "not shown or not answered".
+ *
+ * - single choice and dropdown: one column with the option's code, plus a column for the free text
+ *   of each option with a text field;
+ * - multiple choice: one column per option with the selected or unselected code; an option with a
+ *   text field writes its text when selected;
+ * - matrix: one column per row with the code of the chosen column;
+ * - everything else: one column with the value.
+ */
+const questionColumns = (question) => {
+	const name = question.variable ?? question.id;
+	const answerOf = (answers, shown) => (shown.has(question.id) ? answers?.[question.id] : undefined);
+	const kind = QUESTION_TYPES[question.type].answer;
+	if (kind === 'choice') {
+		return [
+			{ name, value: (answers, shown, missing) => { const value = answerOf(answers, shown); return value === undefined ? missing : optionCode(question, value); } },
+			...question.options
+				.map((option, index) => ({ option, index }))
+				.filter(({ option }) => option.other)
+				.map(({ option, index }) => ({
+					name: option.variable ?? `${name}_${index + 1}_txt`,
+					text: true,
+					value: (answers, shown) => (answerOf(answers, shown) === option.id ? (answers[otherKey(question.id, option.id)] ?? '') : '')
+				}))
+		];
+	}
+	if (kind === 'choices') {
+		return question.options.map((option, index) => ({
+			name: option.variable ?? `${name}_${index + 1}`,
+			text: option.other,
+			value: (answers, shown, missing) => {
+				const value = answerOf(answers, shown);
+				if (value === undefined) {
+					return missing;
+				}
+				if (!value.includes(option.id)) {
+					return question.unselectedCode;
+				}
+				return option.other ? answers[otherKey(question.id, option.id)] || question.selectedCode : question.selectedCode;
+			}
+		}));
+	}
+	if (kind === 'matrix') {
+		return question.rows.map((row, index) => ({
+			name: row.variable ?? `${name}_${index + 1}`,
+			value: (answers, shown, missing) => {
+				const chosen = answerOf(answers, shown)?.[row.id];
+				return chosen === undefined ? missing : optionCode(question, chosen);
+			}
+		}));
+	}
+	return [
+		{
+			name,
+			text: kind === 'text',
+			value: (answers, shown, missing) => {
+				const value = answerOf(answers, shown);
+				return value === undefined ? missing : String(value);
+			}
+		}
+	];
+};
+
+/**
+ * Columns of every question in any revision, newest revision first, merged by column name so a
+ * column keeps its answers when a question changes between revisions.
+ */
+const codedColumns = (revisions) => {
+	const names = [];
+	const seen = new Set();
+	for (const { definition } of [...revisions].reverse()) {
+		for (const question of questionsOf(definition).filter(isAnswerable)) {
+			for (const column of questionColumns(question)) {
+				if (!seen.has(column.name)) {
+					seen.add(column.name);
+					names.push(column.name);
+				}
+			}
+		}
+	}
+	return names;
+};
+
+export const META_COLUMNS = ['response_id', 'questionnaire', 'version', 'submitted_at', 'role', 'tenant_id', 'agency_ids', 'user_id', 'assignment_id'];
+
+/** The coded export: variable names as header, answer codes, missing codes from the definition. */
+export const toCodedCsv = ({ questionnaire, revisions, responses }) => {
+	const settings = questionnaire.definition?.export ?? {};
+	const delimiter = settings.delimiter === ',' ? ',' : ';';
+	const names = codedColumns(revisions);
+	const byRevision = new Map(
+		revisions.map(({ revision, definition }) => {
+			const columns = new Map();
+			for (const question of questionsOf(definition).filter(isAnswerable)) {
+				const missing = question.missing ?? settings.missing?.[MISSING_KIND[QUESTION_TYPES[question.type].answer]] ?? '';
+				for (const column of questionColumns(question)) {
+					columns.set(column.name, { ...column, missing });
+				}
+			}
+			return [revision, { definition, columns }];
+		})
+	);
+	const rows = responses.map((response) => {
+		const { definition, columns } = byRevision.get(response.revision) ?? { definition: null, columns: new Map() };
+		const answers = response.answers ?? {};
+		const shown = visibility(definition, answers).questions;
+		return [
+			response.id,
+			questionnaire.id,
+			response.revision,
+			response.submittedAt ?? '',
+			response.role,
+			response.tenantId,
+			(response.metadata?.agencyIds ?? []).join(' '),
+			response.userId,
+			response.assignmentId ?? '',
+			...names.map((name) => {
+				const column = columns.get(name);
+				if (!column) {
+					return '';
+				}
+				const value = column.value(answers, shown, column.missing);
+				return column.text ? safeText(value) : value;
+			})
+		];
+	});
+	const line = (row) => row.map(cell).join(delimiter);
+	return `\uFEFF${[[...META_COLUMNS, ...names], ...rows].map(line).join('\r\n')}\r\n`;
+};
+
+/** File name of an export: the one set in the questionnaire, else one with id and date. */
+export const exportFileName = (questionnaire, coded, day) =>
+	coded && questionnaire.definition?.export?.fileName
+		? `${questionnaire.definition.export.fileName}.csv`
+		: `befragung-${questionnaire.id}${coded ? '-codes' : ''}-${day}.csv`;

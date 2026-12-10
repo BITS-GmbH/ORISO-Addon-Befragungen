@@ -9,7 +9,7 @@ export const TEST_DATABASE_URL =
 export const openTestPool = async () => {
 	const pool = openPool(TEST_DATABASE_URL, 5);
 	await migrate(pool, () => {});
-	for (const table of ['responses', 'assignments', 'revisions', 'questionnaires']) {
+	for (const table of ['responses', 'assignments', 'revisions', 'questionnaires', 'presets']) {
 		await pool.query(`DELETE FROM ${table}`);
 	}
 	return pool;

@@ -36,7 +36,7 @@ describe('cleanDefinition', () => {
 		assert.ok(problems.some((p) => p.includes('mindestens zwei Antwortoptionen')));
 		assert.ok(problems.some((p) => p.includes('Fragetext fehlt')));
 		assert.ok(problems.some((p) => p.includes('unbekannter Fragetyp')));
-		assert.ok(problems.some((p) => p.includes('vorherige Auswahlfrage')));
+		assert.ok(problems.some((p) => p.includes('vorherige Frage')));
 		assert.ok(problems.some((p) => p.includes('größer als der größte')));
 	});
 
@@ -56,7 +56,7 @@ describe('cleanDefinition', () => {
 		};
 		const { problems } = cleanDefinition(input, newId);
 		assert.ok(problems.some((p) => p.includes('doppelte ID a')));
-		assert.ok(problems.some((p) => p.includes('nur auf Auswahlfragen')));
+		assert.ok(problems.some((p) => p.includes('nur auf Auswahl-')));
 	});
 });
 

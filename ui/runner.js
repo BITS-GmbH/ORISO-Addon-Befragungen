@@ -1,11 +1,36 @@
 // Filling in a questionnaire page by page: conditions, back and next, saving drafts on the way,
 // a review before sending. Also the read-only list of answers.
-import { cleanAnswers, formatAnswer, isAnswerable, missingRequired, questionsOf, visibility } from './survey.mjs';
+import { cleanAnswers, formatAnswer, isAnswerable, missingRequired, otherKey, questionsOf, visibility } from './survey.mjs';
 import { Button, Fragment, Notice, cx, h, icon, tx, useEffect, useMemo, useRef, useState } from './common.js';
 
 const SAVE_DELAY_MS = 800;
 
-function Choices({ question, value, onChange, disabled, multiple }) {
+/** The free text of an option with a text field ("Sonstiges: …"), shown while it is chosen. */
+function OtherText({ question, option, answers, onOther, disabled }) {
+	return h('input', {
+		className: 'bf-input bf-other',
+		value: answers?.[otherKey(question.id, option.id)] ?? '',
+		maxLength: 300,
+		disabled,
+		'aria-label': `${option.label}: bitte beschreiben`,
+		placeholder: 'Bitte beschreiben',
+		onChange: (e) => onOther(option.id, e.target.value)
+	});
+}
+
+/** The next selection of a multiple choice: an exclusive option ("none of these") stands alone. */
+const toggle = (options, selected, option, checked) => {
+	if (checked) {
+		return selected.filter((id) => id !== option.id);
+	}
+	if (option.exclusive) {
+		return [option.id];
+	}
+	const exclusive = new Set(options.filter((candidate) => candidate.exclusive).map((candidate) => candidate.id));
+	return [...selected.filter((id) => !exclusive.has(id)), option.id];
+};
+
+function Choices({ question, value, onChange, disabled, multiple, answers, onOther }) {
 	const selected = multiple ? (Array.isArray(value) ? value : []) : value;
 	const name = `bf-${question.id}`;
 	return h(
@@ -14,29 +39,94 @@ function Choices({ question, value, onChange, disabled, multiple }) {
 		question.options.map((option) => {
 			const checked = multiple ? selected.includes(option.id) : selected === option.id;
 			return h(
-				'label',
-				{ key: option.id, className: cx('bf-choice', checked && 'bf-choice--checked') },
-				h('input', {
-					type: multiple ? 'checkbox' : 'radio',
-					name,
-					checked,
-					disabled,
-					onChange: () =>
-						onChange(
-							multiple
-								? checked
-									? selected.filter((id) => id !== option.id)
-									: [...selected, option.id]
-								: option.id
-						)
-				}),
-				h('span', null, option.label)
+				Fragment,
+				{ key: option.id },
+				h(
+					'label',
+					{ className: cx('bf-choice', checked && 'bf-choice--checked') },
+					h('input', {
+						type: multiple ? 'checkbox' : 'radio',
+						name,
+						checked,
+						disabled,
+						onChange: () => onChange(multiple ? toggle(question.options, selected, option, checked) : option.id)
+					}),
+					h('span', null, option.label)
+				),
+				option.other && checked ? h(OtherText, { question, option, answers, onOther, disabled }) : null
 			);
 		})
 	);
 }
 
-export function QuestionInput({ question, value, onChange, disabled }) {
+/** One row per statement, each a group of radio buttons with the shared scale. */
+function Matrix({ question, value, onChange, disabled }) {
+	const given = value && typeof value === 'object' ? value : {};
+	return h(
+		'div',
+		{ className: 'bf-matrix' },
+		question.rows.map((row) =>
+			h(
+				'div',
+				{ key: row.id, className: 'bf-matrix__row', role: 'radiogroup', 'aria-label': row.label },
+				h('div', { className: 'bf-matrix__label' }, row.label),
+				h(
+					'div',
+					{ className: 'bf-matrix__options' },
+					question.options.map((option) => {
+						const checked = given[row.id] === option.id;
+						return h(
+							'label',
+							{ key: option.id, className: cx('bf-choice', 'bf-choice--pill', checked && 'bf-choice--checked') },
+							h('input', {
+								type: 'radio',
+								name: `bf-${question.id}-${row.id}`,
+								checked,
+								disabled,
+								onChange: () => onChange({ ...given, [row.id]: option.id })
+							}),
+							h('span', null, option.label)
+						);
+					})
+				)
+			)
+		)
+	);
+}
+
+/** A slider stays unanswered until it is moved, so the middle is not taken for an answer. */
+function Slider({ question, value, onChange, disabled }) {
+	const id = `bf-${question.id}`;
+	const answered = value !== undefined && value !== '';
+	const middle = Math.round((question.min + question.max) / 2);
+	const choose = (e) => onChange(Number(e.target.value));
+	return h(
+		'div',
+		{ className: cx('bf-slider', !answered && 'bf-slider--untouched') },
+		h('input', {
+			id,
+			type: 'range',
+			min: question.min,
+			max: question.max,
+			step: 1,
+			value: answered ? value : middle,
+			disabled,
+			'aria-valuetext': answered ? String(value) : 'noch nicht gewählt',
+			onChange: choose,
+			onClick: choose,
+			onKeyUp: choose
+		}),
+		h(
+			'div',
+			{ className: 'bf-slider__labels' },
+			h('span', null, question.minLabel || question.min),
+			h('output', { htmlFor: id, className: 'bf-slider__value' }, answered ? value : 'noch nicht gewählt'),
+			h('span', null, question.maxLabel || question.max)
+		)
+	);
+}
+
+export function QuestionInput({ question, value, onChange, disabled, answers, onOther }) {
 	const id = `bf-${question.id}`;
 	switch (question.type) {
 		case 'text':
@@ -44,16 +134,27 @@ export function QuestionInput({ question, value, onChange, disabled }) {
 		case 'textarea':
 			return h('textarea', { id, className: 'bf-textarea', value: value ?? '', disabled, maxLength: 10000, onChange: (e) => onChange(e.target.value) });
 		case 'single':
-			return h(Choices, { question, value, onChange, disabled });
+			return h(Choices, { question, value, onChange, disabled, answers, onOther });
 		case 'multi':
-			return h(Choices, { question, value, onChange, disabled, multiple: true });
-		case 'dropdown':
+			return h(Choices, { question, value, onChange, disabled, multiple: true, answers, onOther });
+		case 'matrix':
+			return h(Matrix, { question, value, onChange, disabled });
+		case 'slider':
+			return h(Slider, { question, value, onChange, disabled });
+		case 'dropdown': {
+			const chosen = question.options.find((option) => option.id === value);
 			return h(
-				'select',
-				{ id, className: 'bf-select', value: value ?? '', disabled, onChange: (e) => onChange(e.target.value || undefined) },
-				h('option', { value: '' }, 'Bitte auswählen'),
-				question.options.map((option) => h('option', { key: option.id, value: option.id }, option.label))
+				Fragment,
+				null,
+				h(
+					'select',
+					{ id, className: 'bf-select', value: value ?? '', disabled, onChange: (e) => onChange(e.target.value || undefined) },
+					h('option', { value: '' }, 'Bitte auswählen'),
+					question.options.map((option) => h('option', { key: option.id, value: option.id }, option.label))
+				),
+				chosen?.other ? h(OtherText, { question, option: chosen, answers, onOther, disabled }) : null
 			);
+		}
 		case 'number':
 			return h('input', {
 				id,
@@ -83,11 +184,17 @@ const rangeHint = (question) => {
 	return question.min !== null ? `Zahl ab ${question.min}` : `Zahl bis ${question.max}`;
 };
 
-/** Whether a raw value is usable; a number outside its range counts as not answered. */
+/**
+ * Whether a raw value is usable; a number outside its range counts as not answered. The question is
+ * checked on its own, so without its condition (the question that condition refers to is not there).
+ */
 const isInvalid = (question, value) =>
-	value !== undefined && value !== '' && isAnswerable(question) && cleanAnswers({ pages: [{ questions: [question] }] }, { [question.id]: value })[question.id] === undefined;
+	value !== undefined &&
+	value !== '' &&
+	isAnswerable(question) &&
+	cleanAnswers({ pages: [{ questions: [{ ...question, showIf: undefined }] }] }, { [question.id]: value })[question.id] === undefined;
 
-function Question({ question, value, onChange, disabled, missing }) {
+function Question({ question, value, onChange, disabled, missing, answers, onOther }) {
 	const invalid = isInvalid(question, value);
 	if (question.type === 'info') {
 		return h(
@@ -103,7 +210,7 @@ function Question({ question, value, onChange, disabled, missing }) {
 		'div',
 		{ className: cx('bf-question', (missing || invalid) && 'bf-question--missing') },
 		h(
-			question.type === 'single' || question.type === 'multi' ? 'div' : 'label',
+			['single', 'multi', 'matrix'].includes(question.type) ? 'div' : 'label',
 			{ id: labelId, className: 'bf-question__label', htmlFor: `bf-${question.id}` },
 			question.label,
 			question.required ? h('span', { className: 'bf-required', 'aria-label': 'Pflichtfrage' }, '*') : null
@@ -111,7 +218,7 @@ function Question({ question, value, onChange, disabled, missing }) {
 		question.help ? h('div', { className: 'bf-question__help' }, question.help) : null,
 		question.type === 'multi' ? h('div', { className: 'bf-question__help' }, 'Mehrere Antworten möglich') : null,
 		hint ? h('div', { className: 'bf-question__help' }, hint) : null,
-		h(QuestionInput, { question, value, onChange, disabled }),
+		h(QuestionInput, { question, value, onChange, disabled, answers, onOther }),
 		invalid ? h('div', { className: 'bf-question__error' }, 'Diese Angabe ist nicht gültig.') : null,
 		missing && !invalid ? h('div', { className: 'bf-question__error' }, 'Bitte beantworten.') : null
 	);
@@ -138,7 +245,26 @@ export function AnswerList({ definition, answers, emptyText = 'keine Angabe' }) 
 					'dl',
 					{ className: 'bf-answers' },
 					questions.map((question) => {
-						const text = formatAnswer(question, clean[question.id]);
+						if (question.type === 'matrix') {
+							return h(
+								Fragment,
+								{ key: question.id },
+								h('dt', null, question.label),
+								h(
+									'dd',
+									null,
+									h(
+										'ul',
+										{ className: 'bf-answers__rows' },
+										question.rows.map((row) => {
+											const chosen = question.options.find((option) => option.id === clean[question.id]?.[row.id]);
+											return h('li', { key: row.id }, `${row.label}: `, chosen ? chosen.label : h('span', { className: 'bf-empty' }, emptyText));
+										})
+									)
+								)
+							);
+						}
+						const text = formatAnswer(question, clean[question.id], clean);
 						return h(
 							Fragment,
 							{ key: question.id },
@@ -318,6 +444,8 @@ export function Runner({ definition, initialAnswers = {}, initialPage = 0, infor
 						question,
 						value: answers[question.id],
 						onChange: (value) => change(question.id, value),
+						answers,
+						onOther: (optionId, text) => change(otherKey(question.id, optionId), text || undefined),
 						missing: missing.has(question.id)
 					})
 				),
@@ -353,6 +481,7 @@ export function Runner({ definition, initialAnswers = {}, initialPage = 0, infor
 			'div',
 			{ className: 'bf-stack' },
 			h(Notice, null, tx(informal, 'Vielen Dank! Ihre Antworten wurden gesendet.', 'Vielen Dank! Deine Antworten wurden gesendet.')),
+			definition.outro ? h('p', { className: 'bf-pre' }, definition.outro) : null,
 			onClose ? h('div', { className: 'bf-row' }, h(Button, { kind: 'outlined', iconName: 'back', onClick: onClose }, 'Zur Übersicht')) : null
 		);
 	}

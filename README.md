@@ -22,10 +22,19 @@ Two uses, agreed with delphi on 2026-12-08:
 ## The questionnaire model (`src/survey.mjs`, shared with the UI)
 
 - Pages with questions. Types: short text, long text, single choice (radio buttons), dropdown,
-  multiple choice (checkboxes), number (optional range), date, and an info text without answer.
+  multiple choice (checkboxes), matrix (several statements on one scale, one answer per row),
+  number (optional range), slider (range with labelled ends; unanswered until moved), date, and
+  an info text without answer.
+- Choice options can have a free text field ("Sonstiges: …", stored as `<question>.<option>`);
+  an option of a multiple choice can be exclusive ("none of these" stands alone).
 - Questions and pages can depend on earlier answers: "show only if question X has one of these
-  options". A condition holds only when question X is itself shown; answers to hidden questions
-  are dropped.
+  options" (for a matrix: in row R), or a comparison for numbers and sliders (`=`, `≠`, `<`, `≤`,
+  `>`, `≥`). Up to five conditions must all hold. A condition holds only when question X is itself
+  shown; answers to hidden questions are dropped.
+- For statistics each question, matrix row and multiple-choice option can have a variable name,
+  each option a code, a multiple choice its codes for selected / not selected, and the
+  questionnaire missing-value codes per kind of answer, a file name and a separator.
+- A closing text (`outro`) is shown after sending.
 - Required questions are checked per page and again on submit (server side).
 - Definitions are versioned. A draft is changed in place; once a questionnaire was handed out,
   each changed save becomes a new revision. Responses keep the revision they started with, the
@@ -48,7 +57,7 @@ Two uses, agreed with delphi on 2026-12-08:
     `POST /api/case/assignments`, `GET`/`DELETE /api/case/assignments/{id}`,
     `GET /api/case/preview/{questionnaire}`.
   - Global admins: `GET`/`POST /api/admin/questionnaires`, `GET`/`PUT`/`DELETE …/{id}`,
-    `POST …/{id}/status` (`active`, `closed`), `GET …/{id}/results`, `GET …/{id}/export` (CSV).
+    `POST …/{id}/status` (`active`, `closed`), `GET …/{id}/results`, `GET …/{id}/export` (CSV; `?format=codes` for variables and codes).
 - Counsellors see answers only once submitted; a draft is the client's. A submitted questionnaire
   stays, an unfinished release can be withdrawn. The same questionnaire can be released again
   later (e.g. to repeat it).
@@ -58,9 +67,17 @@ Two uses, agreed with delphi on 2026-12-08:
 - Host capabilities (calls never fail the user's action): release → audit and important
   notification to the client; submitted → audit and notification to the counsellors; withdrawn,
   published, closed, exported → audit. Before a new release the Träger's DPA gate is checked.
-- Export: CSV for Excel (semicolons, UTF-8 BOM), one row per submitted response with role, Träger,
-  agencies, user id, release id and registration data if known. **Not anonymised yet**: delphi
+- Export: CSV (UTF-8 BOM), one row per submitted response with role, Träger, agencies, user id and
+  release id. Two forms: with question and answer texts (semicolons, for Excel), or with variable
+  names and codes (`?format=codes`): one column per single choice (option code, its free text in
+  an own column), per multiple-choice option (selected / not selected code, or its free text), per
+  matrix row (code of the column) and per other question; not shown or not answered gives the
+  missing code. File name and separator as set in the questionnaire. **Not anonymised yet**: delphi
   decides what the export may contain. Free text that could start a formula is prefixed with `'`.
+- Presets (`src/presets`): questionnaires the add-on brings along are created and published once
+  at start (table `presets`); admins change or close them like any other, a deleted one does not
+  come back. Now: the DigiSucht *Elternfragebogen* with the variable names and codes of delphi's
+  specification.
 - Deletion: `user.deleted` removes everything a person answered or was given; deleted
   counsellors and admins are replaced in `released_by` / `created_by`.
 - Data: MariaDB, own schema `befragungen` in the platform's MariaDB (created by a job in the infra,
@@ -81,7 +98,13 @@ Two uses, agreed with delphi on 2026-12-08:
 - **Reminders** for unfinished questionnaires: same limitation, needs a host-side trigger.
 - **Anonymisation of the export** and which metadata it may hold: delphi.
 - **Permission per admin level** for evaluations (tender): today only global admins.
-- The three real questionnaires from delphi; `dev/examples.mjs` has placeholders.
+- *Einstiegsbefragung* and *Nachbefragung* from delphi: need per-option follow-up questions (one
+  row per substance chosen before), the last seven days with dates and computed amounts, and
+  registration data (affected person or relative, problems, gender) for their conditions; the
+  Nachbefragung also e-mail invitations with a reminder, the tools a client was given and consent
+  for the counsellor to see the answers.
+- Exporting unfinished questionnaires, which delphi's specification asks for: the participants
+  are told their answers count once sent, so this needs a decision first.
 
 ## Development
 

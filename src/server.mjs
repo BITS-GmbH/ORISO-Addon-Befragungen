@@ -4,6 +4,7 @@ import { migrate } from './db/migrate.mjs';
 import { openPool } from './db/pool.mjs';
 import { createHost } from './host.mjs';
 import { NAME } from './manifest.mjs';
+import { seedPresets } from './presets/index.mjs';
 import { createStore } from './store.mjs';
 
 const ADDONSERVICE = process.env.ADDONSERVICE_URL ?? 'http://addonservice:8090';
@@ -16,6 +17,7 @@ if (!process.env.DATABASE_URL) {
 const pool = openPool(process.env.DATABASE_URL);
 await migrate(pool);
 const store = createStore(pool);
+await seedPresets(store);
 
 const verify = createVerifier({
 	jwksUrl: `${ADDONSERVICE}/addons/.well-known/jwks.json`,

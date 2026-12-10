@@ -6,7 +6,7 @@ import { hasRole } from './auth.mjs';
 import { KINDS } from './store.mjs';
 import { cleanAnswers, cleanDefinition, missingRequired, summarize } from './survey.mjs';
 import { cleanAudience, createParticipants, isRunning, matchesAudience, needsContext, roleOf } from './audience.mjs';
-import { toCsv } from './export.mjs';
+import { exportFileName, toCodedCsv, toCsv } from './export.mjs';
 import {
 	closedAudit,
 	exportedAudit,
@@ -494,7 +494,7 @@ export const createApp = ({
 		]
 	});
 
-	const admin = async (req, res, claims, path) => {
+	const admin = async (req, res, claims, path, query) => {
 		if (path === '/api/admin/questionnaires' && req.method === 'GET') {
 			return json(res, 200, {
 				questionnaires: (await store.questionnaires()).map((questionnaire) => ({
@@ -579,10 +579,13 @@ export const createApp = ({
 			});
 		}
 		if (action === '/export' && req.method === 'GET') {
+			// ?format=codes: variable names and answer codes instead of question and answer texts.
+			const coded = query.get('format') === 'codes';
 			const responses = await store.submittedResponses(questionnaire.id);
-			const csv = toCsv({ questionnaire, revisions: await store.revisions(questionnaire.id), responses });
+			const content = { questionnaire, revisions: await store.revisions(questionnaire.id), responses };
+			const csv = coded ? toCodedCsv(content) : toCsv(content);
 			await host?.audit(claims, exportedAudit(titleOf(questionnaire), responses.length));
-			const name = `befragung-${questionnaire.id}-${nowIso().slice(0, 10)}.csv`;
+			const name = exportFileName(questionnaire, coded, nowIso().slice(0, 10));
 			return send(res, 200, 'text/csv; charset=utf-8', csv, {
 				'Cache-Control': 'no-store',
 				'Content-Disposition': `attachment; filename="${name}"`
@@ -666,7 +669,7 @@ export const createApp = ({
 			}
 			if (path.startsWith('/api/admin/')) {
 				return isGlobalAdmin(claims)
-					? await admin(req, res, claims, path)
+					? await admin(req, res, claims, path, url.searchParams)
 					: json(res, 403, { error: 'only global admins' });
 			}
 			if (path.startsWith('/api/case') && hasRole(claims, 'consultant')) {

@@ -356,6 +356,13 @@ describe('questionnaires in counselling', () => {
 		assert.match(lines[1], /"Glücksspiel"/);
 		assert.match(lines[1], /"Sportwetten"/);
 		assert.ok(takeHostCalls().some((c) => c.body.action === 'survey.exported'));
+
+		const coded = await call(`/api/admin/questionnaires/${instrument.id}/export?format=codes`, { auth: globalAdmin });
+		assert.equal(coded.status, 200);
+		assert.match(coded.headers.get('content-disposition'), /filename="befragung-[A-Za-z0-9]+-codes-/);
+		const codedLines = coded.body.replace(/^\uFEFF/, '').trim().split('\r\n');
+		assert.match(codedLines[0], /^"response_id";"questionnaire";"version"/);
+		assert.equal(codedLines.length, 2);
 		assert.equal((await call(`/api/admin/questionnaires/${instrument.id}`, { auth: globalAdmin, method: 'DELETE' })).status, 409);
 	});
 });

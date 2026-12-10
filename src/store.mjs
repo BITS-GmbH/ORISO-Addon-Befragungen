@@ -181,6 +181,26 @@ export const createStore = (pool) => {
 			});
 			return questionnaire(id);
 		},
+		/**
+		 * Creates a questionnaire the add-on brings along, published, unless this preset was created
+		 * before (also when an admin deleted it since). Returns the questionnaire or null.
+		 */
+		async seedPreset({ key, kind, definition, at: when = new Date().toISOString() }) {
+			const id = newId();
+			const created = await transaction(async (db) => {
+				const marked = await db.query('INSERT IGNORE INTO presets (preset_key, questionnaire_id, seeded_at) VALUES (?, ?, ?)', [key, id, at(when)]);
+				if (Number(marked.affectedRows) === 0) {
+					return false;
+				}
+				await db.query(
+					'INSERT INTO questionnaires (id, kind, status, revision, audience, starts_at, ends_at, created_by, created_at, updated_at) VALUES (?, ?, ?, 1, ?, NULL, NULL, ?, ?, ?)',
+					[id, kind, 'active', '{}', 'preset', at(when), at(when)]
+				);
+				await db.query('INSERT INTO revisions (questionnaire_id, revision, definition, created_at) VALUES (?, 1, ?, ?)', [id, JSON.stringify(definition), at(when)]);
+				return true;
+			});
+			return created ? questionnaire(id) : null;
+		},
 		async setStatus(id, status, when = new Date().toISOString()) {
 			await pool.query('UPDATE questionnaires SET status = ?, updated_at = ? WHERE id = ?', [status, at(when), id]);
 			return questionnaire(id);
