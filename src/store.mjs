@@ -59,6 +59,8 @@ const toAssignment = (row) =>
 		openedAt: iso(row.opened_at),
 		revokedAt: iso(row.revoked_at),
 		clientProfile: parse(row.client_profile, null),
+		releaseAnswers: parse(row.release_answers, {}),
+		remindedAt: iso(row.reminded_at),
 		...(row.response_status !== undefined
 			? {
 					response: row.response_id
@@ -257,7 +259,8 @@ export const createStore = (pool) => {
 
 		/**
 		 * Releases a questionnaire to a client unless an unfinished release exists; returns it and
-		 * whether it is new. `clientProfile` is the registration data the counsellor saw.
+		 * whether it is new. `clientProfile` is the registration data the counsellor saw,
+		 * `releaseAnswers` their answers to the pages filled in at the release.
 		 */
 		async release({
 			questionnaireId,
@@ -266,6 +269,7 @@ export const createStore = (pool) => {
 			sessionId = null,
 			agencyId = null,
 			clientProfile = null,
+			releaseAnswers = {},
 			by,
 			at: when = new Date().toISOString()
 		}) {
@@ -282,8 +286,19 @@ export const createStore = (pool) => {
 				}
 				const id = newId();
 				await db.query(
-					'INSERT INTO assignments (id, questionnaire_id, tenant_id, asker_id, session_id, agency_id, client_profile, released_by, released_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-					[id, questionnaireId, tenantId, askerId, sessionId, agencyId, clientProfile ? JSON.stringify(clientProfile) : null, by, at(when)]
+					'INSERT INTO assignments (id, questionnaire_id, tenant_id, asker_id, session_id, agency_id, client_profile, release_answers, released_by, released_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+					[
+						id,
+						questionnaireId,
+						tenantId,
+						askerId,
+						sessionId,
+						agencyId,
+						clientProfile ? JSON.stringify(clientProfile) : null,
+						JSON.stringify(releaseAnswers ?? {}),
+						by,
+						at(when)
+					]
 				);
 				const [row] = await db.query('SELECT * FROM assignments WHERE id = ?', [id]);
 				return { assignment: toAssignment(row), created: true };
@@ -304,6 +319,15 @@ export const createStore = (pool) => {
 		},
 		async markOpened(id, when = new Date().toISOString()) {
 			await pool.query('UPDATE assignments SET opened_at = ? WHERE id = ? AND opened_at IS NULL', [at(when), id]);
+		},
+		/** Marks the one reminder of a release as sent; false when it was sent already. */
+		async markReminded(id, when = new Date().toISOString()) {
+			const result = await pool.query('UPDATE assignments SET reminded_at = ? WHERE id = ? AND reminded_at IS NULL', [at(when), id]);
+			return Number(result.affectedRows) > 0;
+		},
+		/** Takes a reminder back when it could not be delivered, so the counsellor can try again. */
+		async unmarkReminded(id) {
+			await pool.query('UPDATE assignments SET reminded_at = NULL WHERE id = ?', [id]);
 		},
 		async revoke(id, when = new Date().toISOString()) {
 			const result = await pool.query('UPDATE assignments SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL', [at(when), id]);

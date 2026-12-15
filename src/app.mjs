@@ -5,7 +5,16 @@ import { CASE_APP, EDITOR_APP, PARTICIPATE_APP, TENANT_EDITOR_APP, manifest } fr
 import { profileOf } from './profile.mjs';
 import { hasRole } from './auth.mjs';
 import { KINDS } from './store.mjs';
-import { cleanAnswers, cleanDefinition, missingRequired, summarize } from './survey.mjs';
+import {
+	cleanAnswers,
+	cleanDefinition,
+	cleanReleaseAnswers,
+	counsellorPart,
+	hasCounsellorPart,
+	missingRequired,
+	summarize,
+	withReleaseAnswers
+} from './survey.mjs';
 import { cleanAudience, createParticipants, isRunning, matchesAudience, needsContext, roleOf } from './audience.mjs';
 import { exportFileName, toCodedCsv, toCsv } from './export.mjs';
 import {
@@ -15,12 +24,22 @@ import {
 	publishedAudit,
 	releasedAudit,
 	releaseNotification,
+	remindedAudit,
+	reminderNotification,
 	revokedAudit,
 	submittedAudit,
 	submittedNotification
 } from './messages.mjs';
 
 const SERVICE_ROLE = 'addon-service';
+
+/** A client who has not filled in a release is reminded once, at the earliest after these days. */
+export const REMINDER_AFTER_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Pages for the counsellor need a release; an evaluation has none. */
+const kindProblems = (kind, definition) =>
+	kind === 'evaluation' && hasCounsellorPart(definition) ? ['Eine Evaluation kann keine Seiten für die Beratung haben.'] : [];
 
 const send = (res, status, type, body, extra = {}) => {
 	res.writeHead(status, { 'Content-Type': type, ...extra });
@@ -90,7 +109,8 @@ const brief = (questionnaire) => ({
 	id: questionnaire.id,
 	kind: questionnaire.kind,
 	title: titleOf(questionnaire),
-	description: questionnaire.definition?.description ?? ''
+	description: questionnaire.definition?.description ?? '',
+	releaseForm: questionnaire.kind === 'instrument' && hasCounsellorPart(questionnaire.definition)
 });
 
 export const createApp = ({
@@ -297,6 +317,9 @@ export const createApp = ({
 			return json(res, 404, { error: 'not found' });
 		}
 		const action = match[2];
+		// A release carries the counsellor's answers (their pages); the client's answers join them.
+		const answersOf = (input) =>
+			item.assignment ? withReleaseAnswers(item.definition, input, item.assignment.releaseAnswers) : cleanAnswers(item.definition, input);
 		if (!action && req.method === 'GET') {
 			if (item.assignment && !item.assignment.openedAt) {
 				await store.markOpened(item.assignment.id, nowIso());
@@ -306,7 +329,7 @@ export const createApp = ({
 				kind: item.kind,
 				definition: item.definition,
 				status: itemStatus(item.response, item.assignment?.openedAt ?? null),
-				answers: item.response?.answers ?? {},
+				answers: item.assignment ? answersOf(item.response?.answers ?? {}) : (item.response?.answers ?? {}),
 				page: item.response?.page ?? 0,
 				editable: item.editable,
 				submittedAt: item.response?.submittedAt ?? null,
@@ -318,7 +341,7 @@ export const createApp = ({
 		}
 		if (!action && req.method === 'PUT') {
 			const body = await readJson(req);
-			const answers = cleanAnswers(item.definition, body.answers);
+			const answers = answersOf(body.answers);
 			const page = Number.isInteger(body.page) && body.page >= 0 ? body.page : 0;
 			const saved = await store.saveResponse(
 				item.response,
@@ -330,7 +353,7 @@ export const createApp = ({
 		}
 		if (action === '/submit' && req.method === 'POST') {
 			const body = await readJson(req);
-			const answers = cleanAnswers(item.definition, body.answers);
+			const answers = answersOf(body.answers);
 			const missing = missingRequired(item.definition, answers);
 			if (missing.length > 0) {
 				return json(res, 422, { error: 'missing', missing, answers });
@@ -382,7 +405,13 @@ export const createApp = ({
 					revokedAt: assignment.revokedAt,
 					status: itemStatus(assignment.response, assignment.openedAt),
 					updatedAt: assignment.response?.updatedAt ?? null,
-					submittedAt: assignment.response?.submittedAt ?? null
+					submittedAt: assignment.response?.submittedAt ?? null,
+					remindedAt: assignment.remindedAt,
+					// The one reminder, for a release the client has not sent yet.
+					remindableFrom:
+						assignment.response?.status === 'submitted' || assignment.revokedAt || assignment.remindedAt
+							? null
+							: new Date(Date.parse(assignment.releasedAt) + REMINDER_AFTER_DAYS * DAY_MS).toISOString()
 				});
 			}
 		}
@@ -407,11 +436,29 @@ export const createApp = ({
 		if (path === '/api/case' && req.method === 'GET') {
 			return json(res, 200, await caseState(tenantId, claims.askerId));
 		}
+		// What the counsellor fills in when releasing, with the client's registration data as a hint.
+		const releaseForm = /^\/api\/case\/release\/([A-Za-z0-9]+)$/.exec(path);
+		if (releaseForm && req.method === 'GET') {
+			const questionnaire = await store.questionnaire(releaseForm[1]);
+			if (!questionnaire || questionnaire.kind !== 'instrument' || questionnaire.status !== 'active') {
+				return json(res, 404, { error: 'not found' });
+			}
+			return json(res, 200, {
+				title: titleOf(questionnaire),
+				definition: counsellorPart(questionnaire.definition),
+				profile: host && claims.sessionId ? profileOf(await host.clientProfile(claims)) : null
+			});
+		}
 		if (path === '/api/case/assignments' && req.method === 'POST') {
 			const body = await readJson(req);
 			const questionnaire = await store.questionnaire(String(body.questionnaireId ?? ''));
 			if (!questionnaire || questionnaire.kind !== 'instrument' || questionnaire.status !== 'active') {
 				return json(res, 404, { error: 'not found' });
+			}
+			const releaseAnswers = cleanReleaseAnswers(questionnaire.definition, body.answers);
+			const missing = missingRequired(counsellorPart(questionnaire.definition), releaseAnswers);
+			if (missing.length > 0) {
+				return json(res, 422, { error: 'missing', missing, message: 'Bitte beantworten Sie alle Pflichtfragen der Freigabe.' });
 			}
 			// A new release starts counselling work and follows the Träger's DPA gate; if the host
 			// cannot tell, the release goes ahead (the Träger switch is the operator's control).
@@ -428,6 +475,7 @@ export const createApp = ({
 				sessionId: claims.sessionId ?? null,
 				agencyId: claims.agencyId ?? null,
 				clientProfile: host && claims.sessionId ? profileOf(await host.clientProfile(claims)) : null,
+				releaseAnswers,
 				by: claims.sub,
 				at: nowIso()
 			});
@@ -440,7 +488,7 @@ export const createApp = ({
 			}
 			return json(res, created ? 201 : 200, { id: assignment.id, created, ...(await caseState(tenantId, claims.askerId)) });
 		}
-		const one = /^\/api\/case\/assignments\/([A-Za-z0-9]+)$/.exec(path);
+		const one = /^\/api\/case\/assignments\/([A-Za-z0-9]+)(\/remind)?$/.exec(path);
 		if (!one) {
 			return json(res, 404, { error: 'not found' });
 		}
@@ -450,6 +498,28 @@ export const createApp = ({
 		}
 		const response = await store.responseOfAssignment(assignment.id);
 		const questionnaire = await store.questionnaire(assignment.questionnaireId);
+		if (one[2]) {
+			if (req.method !== 'POST') {
+				return json(res, 405, { error: 'method not allowed' });
+			}
+			if (response?.status === 'submitted' || assignment.revokedAt) {
+				return json(res, 409, { error: 'closed', message: 'Dieser Fragebogen ist nicht mehr offen.' });
+			}
+			if (now() < Date.parse(assignment.releasedAt) + REMINDER_AFTER_DAYS * DAY_MS) {
+				return json(res, 409, { error: 'too early', message: `Erinnern geht frühestens ${REMINDER_AFTER_DAYS} Tage nach der Freigabe.` });
+			}
+			if (!(await store.markReminded(assignment.id, nowIso()))) {
+				return json(res, 409, { error: 'reminded', message: 'Die Erinnerung wurde schon verschickt.' });
+			}
+			const title = titleOf(questionnaire);
+			const sent = host ? await host.notify(claims, reminderNotification(isInformal(claims), title, assignment.id)) : true;
+			if (!sent) {
+				await store.unmarkReminded(assignment.id);
+				return json(res, 502, { error: 'not delivered', message: 'Die Erinnerung konnte nicht verschickt werden.' });
+			}
+			await host?.audit(claims, remindedAudit(title));
+			return json(res, 200, await caseState(tenantId, claims.askerId));
+		}
 		if (req.method === 'GET') {
 			const submitted = response?.status === 'submitted';
 			return json(res, 200, {
@@ -480,7 +550,7 @@ export const createApp = ({
 
 	const settingsFrom = (body, kind, problems, scope) => {
 		const { definition, problems: definitionProblems } = cleanDefinition(body.definition, shortId);
-		problems.push(...definitionProblems);
+		problems.push(...definitionProblems, ...kindProblems(kind, definition));
 		let audience = {};
 		let startsAt = null;
 		let endsAt = null;
@@ -512,6 +582,7 @@ export const createApp = ({
 		used: await store.isUsed(questionnaire.id),
 		problems: [
 			...cleanDefinition(questionnaire.definition, shortId).problems,
+			...kindProblems(questionnaire.kind, questionnaire.definition),
 			...(questionnaire.kind === 'evaluation' ? cleanAudience(questionnaire.audience).problems : [])
 		]
 	});

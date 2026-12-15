@@ -41,3 +41,66 @@ export const sample = () => ({
 		}
 	]
 });
+
+/**
+ * A follow-up questionnaire: the counsellor says at the release whether the client ended the
+ * counselling early and for whom it was; the client's questions depend on that.
+ */
+export const followUp = () => ({
+	title: 'Nachbefragung',
+	description: 'Nach der Beratung',
+	pages: [
+		{
+			id: 'release',
+			title: 'Angaben der Beratung',
+			byCounsellor: true,
+			questions: [
+				{
+					id: 'dropout',
+					type: 'single',
+					label: 'Hat die Person die Beratung abgebrochen?',
+					required: true,
+					options: [
+						{ id: 'yes', label: 'ja', code: '2' },
+						{ id: 'no', label: 'nein', code: '1' }
+					]
+				},
+				{
+					id: 'relation',
+					type: 'single',
+					label: 'Beratung für',
+					required: true,
+					options: [
+						{ id: 'self', label: 'Betroffene' },
+						{ id: 'relative', label: 'Angehörige' }
+					]
+				}
+			]
+		},
+		{
+			id: 'rating',
+			questions: [
+				{
+					id: 'grade',
+					type: 'single',
+					label: 'Wie fanden Sie die Beratung?',
+					required: true,
+					options: [
+						{ id: 'good', label: 'gut' },
+						{ id: 'bad', label: 'schlecht' }
+					]
+				}
+			]
+		},
+		{
+			id: 'why',
+			showIf: { question: 'dropout', anyOf: ['yes'] },
+			questions: [{ id: 'reason', type: 'textarea', label: 'Warum haben Sie abgebrochen?', required: true }]
+		},
+		{
+			id: 'relatives',
+			showIf: { question: 'relation', anyOf: ['relative'] },
+			questions: [{ id: 'effects', type: 'textarea', label: 'Was hat sich für Sie verändert?' }]
+		}
+	]
+});

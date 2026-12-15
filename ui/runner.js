@@ -224,10 +224,39 @@ function Question({ question, value, onChange, disabled, missing, answers, onOth
 	);
 }
 
-/** Answers in the order of the questionnaire, only questions that were shown. */
-export function AnswerList({ definition, answers, emptyText = 'keine Angabe' }) {
+/**
+ * All shown questions of a short definition on one form, e.g. what the counsellor fills in at the
+ * release. `onChange(key, value)` gets a question id or the key of a free text.
+ */
+export function QuestionForm({ definition, answers, onChange, missing = new Set(), disabled }) {
+	const shown = visibility(definition, answers);
+	return h(
+		'div',
+		{ className: 'bf-stack' },
+		questionsOf(definition)
+			.filter((question) => shown.questions.has(question.id))
+			.map((question) =>
+				h(Question, {
+					key: question.id,
+					question,
+					value: answers[question.id],
+					onChange: (value) => onChange(question.id, value),
+					answers,
+					disabled,
+					onOther: (optionId, text) => onChange(otherKey(question.id, optionId), text || undefined),
+					missing: missing.has(question.id)
+				})
+			)
+	);
+}
+
+/**
+ * Answers in the order of the questionnaire, only questions that were shown. With `client` the
+ * pages the counsellor filled in at the release are left out.
+ */
+export function AnswerList({ definition, answers, emptyText = 'keine Angabe', client = false }) {
 	const clean = cleanAnswers(definition, answers);
-	const shown = visibility(definition, clean);
+	const shown = visibility(definition, clean, { client });
 	return h(
 		'div',
 		{ className: 'bf-answers' },
@@ -302,7 +331,8 @@ export function Runner({ definition, initialAnswers = {}, initialPage = 0, infor
 	const [missing, setMissing] = useState(new Set());
 	const [sending, setSending] = useState(false);
 	const [error, setError] = useState(null);
-	const shown = useMemo(() => visibility(definition, answers), [definition, answers]);
+	// The client never sees the counsellor's pages; their answers still steer the conditions.
+	const shown = useMemo(() => visibility(definition, answers, { client: true }), [definition, answers]);
 	const [position, setPosition] = useState(() => Math.max(0, shown.pages.indexOf(initialPage)));
 	const pageIndex = shown.pages[Math.min(position, shown.pages.length - 1)] ?? 0;
 	const page = definition.pages[pageIndex];
@@ -466,7 +496,7 @@ export function Runner({ definition, initialAnswers = {}, initialPage = 0, infor
 				'Bitte prüfen Sie Ihre Angaben. Nach dem Absenden können Sie sie nicht mehr ändern.',
 				'Bitte prüfe deine Angaben. Nach dem Absenden kannst du sie nicht mehr ändern.'
 			)),
-			h(AnswerList, { definition, answers }),
+			h(AnswerList, { definition, answers, client: true }),
 			counsellorNote,
 			error ? h(Notice, { kind: 'error' }, error) : null,
 			h(

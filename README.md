@@ -36,6 +36,11 @@ Two uses, agreed with delphi on 2026-12-08:
   each option a code, a multiple choice its codes for selected / not selected, and the
   questionnaire missing-value codes per kind of answer, a file name and a separator.
 - A closing text (`outro`) is shown after sending.
+- Pages the counsellor fills in at the release (`byCounsellor`, questionnaires for counselling
+  only): e.g. "the client ended the counselling early" or "counselling for the person affected or
+  a relative". They lead the questionnaire, the client never sees them, and later questions and
+  pages can depend on their answers like on any other. The client cannot give or change those
+  answers; they are stored with the release and become part of the response and the export.
 - Required questions are checked per page and again on submit (server side).
 - Definitions are versioned. A draft is changed in place; once a questionnaire was handed out,
   each changed save becomes a new revision. Responses keep the revision they started with, the
@@ -61,13 +66,17 @@ Two uses, agreed with delphi on 2026-12-08:
     `POST /api/me/{key}/decline` (evaluations). Keys: `a-<assignment>` for released
     questionnaires, `e-<questionnaire>` for evaluations.
   - Counsellors (session context, `askerId` verified by the AddonService): `GET /api/case`,
-    `POST /api/case/assignments`, `GET`/`DELETE /api/case/assignments/{id}`,
-    `GET /api/case/preview/{questionnaire}`.
+    `POST /api/case/assignments` (`answers`: the counsellor's pages), `GET`/`DELETE /api/case/assignments/{id}`,
+    `POST /api/case/assignments/{id}/remind`, `GET /api/case/preview/{questionnaire}`,
+    `GET /api/case/release/{questionnaire}` (the counsellor's pages and the client profile).
   - Global and Träger admins (`scope` in the list says which): `GET`/`POST /api/admin/questionnaires`, `GET`/`PUT`/`DELETE …/{id}`,
     `POST …/{id}/status` (`active`, `closed`), `GET …/{id}/results`, `GET …/{id}/export` (CSV; `?format=codes` for variables and codes).
 - Counsellors see answers only once submitted; a draft is the client's. A submitted questionnaire
   stays, an unfinished release can be withdrawn. The same questionnaire can be released again
-  later (e.g. to repeat it).
+  later (e.g. to repeat it). If the client has not sent it 7 days after the release, the
+  counsellor can remind them once (button "Erinnern": important notification with the same
+  button as the release, audit). The release form shows what the registration says the
+  counselling is for as a hint.
 - Evaluations are not pushed: the add-on decides on each `/visibility` call whether a running
   evaluation matches the person, and the menu entry appears with a "new" badge. Agency filters ask
   the host API `/context` (cached for a minute).
@@ -118,15 +127,17 @@ Two uses, agreed with delphi on 2026-12-08:
   asks for them.
 - **Push for evaluations** (e-mail or push to everyone in the audience): the host API only
   notifies the token's user, a session's client or its counsellors. Needs a host API extension.
-- **Reminders** for unfinished questionnaires: same limitation, needs a host-side trigger.
+- **Automatic reminders** for unfinished questionnaires: same limitation, needs a host-side
+  trigger (scheduled notification). Until then the counsellor sends the one reminder by hand.
+- **E-mail with delphi's own text and link**: for add-on notifications UserService sends only a
+  neutral text with the login link, never the add-on's text.
 - **Anonymisation of the export** and which metadata it may hold: delphi.
 - **Agency admins** (tender: permission per admin level): global and Träger admins are done;
   agency admins would need evaluations limited to their agencies.
 - *Einstiegsbefragung* and *Nachbefragung* from delphi: need per-option follow-up questions (one
-  row per substance chosen before), the last seven days with dates and computed amounts, and
-  registration data (affected person or relative, problems, gender) for their conditions; the
-  Nachbefragung also e-mail invitations with a reminder, the tools a client was given and consent
-  for the counsellor to see the answers.
+  row per substance chosen before), the last seven days with dates and computed amounts; the
+  Nachbefragung also the tools a client was given and consent for the counsellor to see the
+  answers. Ended early and affected person or relative are covered by the counsellor's pages.
 - Exporting unfinished questionnaires, which delphi's specification asks for: the participants
   are told their answers count once sent, so this needs a decision first.
 

@@ -26,6 +26,18 @@ export const releaseNotification = (informal, title, assignmentId) => ({
 	]
 });
 
+/** The one reminder of a release the client has not sent yet; the counsellor sends it. */
+export const reminderNotification = (informal, title, assignmentId) => ({
+	...releaseNotification(informal, title, assignmentId),
+	title: { de: 'Erinnerung: Fragebogen', en: 'Reminder: questionnaire' },
+	text: {
+		de: informal
+			? `Deine Beratung erinnert dich an den Fragebogen „${title}“. Er ist noch nicht ausgefüllt.`
+			: `Ihre Beratung erinnert Sie an den Fragebogen „${title}“. Er ist noch nicht ausgefüllt.`,
+		en: `Your counsellor reminds you of the questionnaire “${title}”, which is not filled in yet.`
+	}
+});
+
 /** The button opens the answers in the case; its param is the release id. */
 export const submittedNotification = (title, assignmentId) => ({
 	recipient: 'counsellors',
@@ -49,6 +61,9 @@ const audit = (action, appId, subject, de, en) => ({ action, appId, subject, sum
 
 export const releasedAudit = (title) =>
 	audit('questionnaire.released', CASE_APP, 'asker', `Fragebogen „${title}“ freigegeben`, `Released questionnaire “${title}”`);
+
+export const remindedAudit = (title) =>
+	audit('questionnaire.reminded', CASE_APP, 'asker', `An Fragebogen „${title}“ erinnert`, `Sent a reminder of questionnaire “${title}”`);
 
 export const revokedAudit = (title) =>
 	audit('questionnaire.revoked', CASE_APP, 'asker', `Freigabe „${title}“ zurückgenommen`, `Withdrew questionnaire “${title}”`);

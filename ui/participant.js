@@ -105,7 +105,7 @@ function Item({ api, itemKey, informal, notify, onClose }) {
 				: h('p', { className: 'bf-muted' }, data.submittedAt ? `Gesendet am ${formatDate(data.submittedAt, true)}` : 'Diese Befragung ist beendet.'),
 			// After sending, the closing text of the questionnaire, e.g. who to ask about it.
 			data.status === 'submitted' && data.definition.outro ? h(Notice, null, h('span', { className: 'bf-pre' }, data.definition.outro)) : null,
-			data.status === 'submitted' ? h(AnswerList, { definition: data.definition, answers: data.answers }) : null
+			data.status === 'submitted' ? h(AnswerList, { definition: data.definition, answers: data.answers, client: true }) : null
 		);
 	}
 	return h(Runner, {

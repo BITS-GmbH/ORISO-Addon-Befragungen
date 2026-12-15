@@ -1,7 +1,17 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { sample } from './fixtures.mjs';
-import { cleanAnswers, cleanDefinition, formatAnswer, missingRequired, summarize, visibility } from '../src/survey.mjs';
+import { followUp, sample } from './fixtures.mjs';
+import {
+	cleanAnswers,
+	cleanDefinition,
+	cleanReleaseAnswers,
+	counsellorPart,
+	formatAnswer,
+	missingRequired,
+	summarize,
+	visibility,
+	withReleaseAnswers
+} from '../src/survey.mjs';
 
 let counter = 0;
 const newId = () => `gen${(counter += 1)}`;
@@ -112,5 +122,38 @@ describe('answers', () => {
 			mean: 15
 		});
 		assert.deepEqual(summary.find((q) => q.id === 'note').texts, ['eins']);
+	});
+});
+
+describe('pages the counsellor fills in at the release', () => {
+	it('are kept, must lead and leave a page for the client', () => {
+		assert.deepEqual(cleanDefinition(followUp(), newId).problems, []);
+		assert.equal(cleanDefinition(followUp(), newId).definition.pages[0].byCounsellor, true);
+		const late = followUp();
+		late.pages.push({ ...late.pages[0], id: 'late', questions: [{ id: 'late-q', type: 'text', label: 'Spät' }] });
+		assert.ok(cleanDefinition(late, newId).problems.includes('Seiten, die die Beratung bei der Freigabe ausfüllt, müssen am Anfang stehen.'));
+		const onlyCounsellor = { title: 'x', pages: [followUp().pages[0]] };
+		assert.ok(cleanDefinition(onlyCounsellor, newId).problems.includes('Der Fragebogen braucht mindestens eine Seite für die ratsuchende Person.'));
+	});
+
+	it('take only the counsellor answers at the release', () => {
+		const definition = followUp();
+		assert.deepEqual(
+			counsellorPart(definition).pages.map((page) => page.id),
+			['release']
+		);
+		assert.deepEqual(cleanReleaseAnswers(definition, { dropout: 'yes', relation: 'self', grade: 'good' }), { dropout: 'yes', relation: 'self' });
+		assert.deepEqual(missingRequired(counsellorPart(definition), { dropout: 'no' }), ['relation']);
+	});
+
+	it('steer the client questions, which the client cannot change', () => {
+		const definition = followUp();
+		const release = { dropout: 'yes', relation: 'relative' };
+		const answers = withReleaseAnswers(definition, { dropout: 'no', grade: 'bad', reason: 'zu viel' }, release);
+		assert.deepEqual(answers, { dropout: 'yes', relation: 'relative', grade: 'bad', reason: 'zu viel' });
+		assert.deepEqual(visibility(definition, answers, { client: true }).pages, [1, 2, 3]);
+		assert.deepEqual(visibility(definition, answers).pages, [0, 1, 2, 3]);
+		assert.deepEqual(missingRequired(definition, withReleaseAnswers(definition, { grade: 'good' }, release)), ['reason']);
+		assert.deepEqual(visibility(definition, withReleaseAnswers(definition, {}, { dropout: 'no', relation: 'self' }), { client: true }).pages, [1]);
 	});
 });

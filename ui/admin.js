@@ -558,7 +558,7 @@ function ExportSettings({ value, onChange }) {
 	);
 }
 
-function DefinitionEditor({ definition, onChange }) {
+function DefinitionEditor({ definition, onChange, kind }) {
 	const set = (patch) => onChange({ ...definition, ...patch });
 	const setPage = (pageIndex, page) => set({ pages: definition.pages.map((p, i) => (i === pageIndex ? page : p)) });
 	const choiceQuestions = questionsOf(definition).filter(canBeCondition);
@@ -582,12 +582,20 @@ function DefinitionEditor({ definition, onChange }) {
 				h(
 					'div',
 					{ className: 'bf-q-card__head' },
-					h('span', { className: 'bf-subtitle', style: { flex: '1 1 auto' } }, `Seite ${pageIndex + 1}`),
+					h('span', { className: 'bf-subtitle', style: { flex: '1 1 auto' } }, `Seite ${pageIndex + 1}`, page.byCounsellor ? ' · füllt die Beratung aus' : ''),
 					h(IconButton, { iconName: 'up', label: 'Seite nach oben', disabled: pageIndex === 0, onClick: () => set({ pages: move(definition.pages, pageIndex, -1) }) }),
 					h(IconButton, { iconName: 'down', label: 'Seite nach unten', disabled: pageIndex === definition.pages.length - 1, onClick: () => set({ pages: move(definition.pages, pageIndex, 1) }) }),
 					h(IconButton, { iconName: 'delete', label: 'Seite löschen', disabled: definition.pages.length <= 1, onClick: () => set({ pages: definition.pages.filter((p) => p.id !== page.id) }) })
 				),
 				h(Field, { label: 'Überschrift der Seite (optional)' }, h('input', { className: 'bf-input', value: page.title, maxLength: 1000, onChange: (e) => setPage(pageIndex, { ...page, title: e.target.value }) })),
+				kind === 'instrument'
+					? h(
+							'label',
+							{ className: 'bf-check', title: 'Zum Beispiel „Beratung abgebrochen“. Solche Seiten stehen am Anfang; spätere Fragen können von ihren Antworten abhängen.' },
+							h('input', { type: 'checkbox', checked: page.byCounsellor === true, onChange: (e) => setPage(pageIndex, { ...page, byCounsellor: e.target.checked || undefined }) }),
+							'Füllt die Beratung bei der Freigabe aus (die ratsuchende Person sieht diese Seite nicht)'
+						)
+					: null,
 				h(ConditionEditor, { value: page.showIf, candidates: before, onChange: (showIf) => setPage(pageIndex, { ...page, showIf: showIf ?? undefined }) }),
 				page.questions.map((question, questionIndex) => {
 					const candidates = [
@@ -764,7 +772,7 @@ function Editor({ api, notify, id, kind: newKind, onClose, onSaved }) {
 			? h(Notice, { kind: meta.status === 'draft' ? 'warning' : 'error' }, meta.status === 'draft' ? 'Vor dem Veröffentlichen noch zu klären:' : 'Nicht gespeichert:', h('ul', null, problems.map((problem) => h('li', { key: problem }, problem))))
 			: null,
 		kind === 'evaluation' ? h(AudienceEditor, { key: meta.id ?? 'new', value: draft, onChange: setDraft, ownTenant: meta.ownerTenantId ?? null }) : null,
-		h(DefinitionEditor, { definition: draft.definition, onChange: (definition) => setDraft({ ...draft, definition }) }),
+		h(DefinitionEditor, { definition: draft.definition, kind, onChange: (definition) => setDraft({ ...draft, definition }) }),
 		h(
 			'div',
 			{ className: 'bf-card bf-card--tinted bf-row bf-row--between' },

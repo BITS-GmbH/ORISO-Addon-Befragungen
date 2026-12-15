@@ -60,6 +60,42 @@ export const questionsOf = (definition) =>
 
 export const isAnswerable = (question) => QUESTION_TYPES[question.type]?.answer != null;
 
+/**
+ * A page the counsellor fills in when releasing the questionnaire, e.g. "the client ended the
+ * counselling early". The client never sees it; later questions can depend on its answers.
+ */
+export const isCounsellorPage = (page) => page?.byCounsellor === true;
+
+/** The counsellor's part of a definition: only the pages filled in at the release. */
+export const counsellorPart = (definition) => ({ ...definition, pages: (definition?.pages ?? []).filter(isCounsellorPage) });
+
+export const hasCounsellorPart = (definition) => (definition?.pages ?? []).some(isCounsellorPage);
+
+const counsellorQuestionIds = (definition) =>
+	new Set((definition?.pages ?? []).filter(isCounsellorPage).flatMap((page) => page.questions.map((question) => question.id)));
+
+/** Only the answers to the counsellor's questions (including their free texts). */
+const onlyCounsellorAnswers = (definition, answers) => {
+	const ids = counsellorQuestionIds(definition);
+	return Object.fromEntries(Object.entries(answers ?? {}).filter(([key]) => ids.has(key.split('.')[0])));
+};
+
+/** The counsellor's answers of a release, checked against their part of the definition. */
+export const cleanReleaseAnswers = (definition, input) => {
+	const part = counsellorPart(definition);
+	return cleanAnswers(part, onlyCounsellorAnswers(definition, input));
+};
+
+/**
+ * A client's answers together with the counsellor's answers of the release: the client cannot
+ * give or change answers to the counsellor's questions.
+ */
+export const withReleaseAnswers = (definition, input, releaseAnswers) => {
+	const ids = counsellorQuestionIds(definition);
+	const own = Object.fromEntries(Object.entries(input && typeof input === 'object' ? input : {}).filter(([key]) => !ids.has(key.split('.')[0])));
+	return cleanAnswers(definition, { ...own, ...onlyCounsellorAnswers(definition, releaseAnswers) });
+};
+
 /** Whether a question can carry a condition of a later question or page. */
 export const canBeCondition = (question) => ['choice', 'choices', 'number', 'matrix'].includes(QUESTION_TYPES[question.type]?.answer);
 
@@ -287,10 +323,21 @@ export const cleanDefinition = (input, newId) => {
 		if (!page.showIf) {
 			delete page.showIf;
 		}
+		if (pageIn?.byCounsellor === true) {
+			page.byCounsellor = true;
+		}
 		return page;
 	});
 	if (count === 0 && pagesIn.length > 0) {
 		problems.push('Der Fragebogen braucht mindestens eine Frage.');
+	}
+	// The counsellor answers first: their pages lead, so they never depend on the client's answers.
+	const firstClientPage = pages.findIndex((page) => !isCounsellorPage(page));
+	if (pages.some((page, index) => isCounsellorPage(page) && firstClientPage !== -1 && index > firstClientPage)) {
+		problems.push('Seiten, die die Beratung bei der Freigabe ausfüllt, müssen am Anfang stehen.');
+	}
+	if (pages.length > 0 && !pages.some((page) => !isCounsellorPage(page) && page.questions.length > 0)) {
+		problems.push('Der Fragebogen braucht mindestens eine Seite für die ratsuchende Person.');
 	}
 	const exportIn = input?.export && typeof input.export === 'object' ? input.export : {};
 	const fileName = str(exportIn.fileName, LIMITS.fileName).replace(/\.csv$/i, '');
@@ -339,9 +386,10 @@ const matches = (showIf, answers, shown) => conditionsOf(showIf).every((conditio
 
 /**
  * Which pages and questions are shown for these answers: a condition only holds when the question
- * it refers to is itself shown. Returns `{ pages: [pageIndex], questions: Set<questionId> }`.
+ * it refers to is itself shown. Returns `{ pages: [pageIndex], questions: Set<questionId> }`;
+ * with `client` the pages leave out those the counsellor filled in.
  */
-export const visibility = (definition, answers) => {
+export const visibility = (definition, answers, { client = false } = {}) => {
 	const shown = new Set();
 	const pages = [];
 	for (const [pageIndex, page] of (definition?.pages ?? []).entries()) {
@@ -355,7 +403,8 @@ export const visibility = (definition, answers) => {
 				any = true;
 			}
 		}
-		if (any) {
+		// For the client the counsellor's pages count for the conditions but are not shown.
+		if (any && !(client && isCounsellorPage(page))) {
 			pages.push(pageIndex);
 		}
 	}

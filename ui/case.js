@@ -1,13 +1,85 @@
 // Counsellors in a case (consultant.session, consultant.asker-profile): release one of the
-// questionnaires the global admins provide, follow its state, read the submitted answers.
-import { AnswerList, Runner } from './runner.js';
+// questionnaires the global admins provide (with what the counsellor fills in at the release),
+// follow its state, remind the client once, read the submitted answers.
+import { AnswerList, QuestionForm, Runner } from './runner.js';
 import { Button, Loading, Notice, StatusChip, formatDate, h, idSegment, requestJson, tell, useAppPath, useJson, useState } from './common.js';
 
-/** The view at a path: '' (overview), `answers/<release>` or `preview/<questionnaire>`. */
+/** The view at a path: '' (overview), `answers/<release>`, `preview/<q>` or `release/<q>`. */
 const viewOf = (path) => {
 	const [type, id, ...rest] = path.split('/');
-	return (type === 'answers' || type === 'preview') && idSegment(id) && rest.length === 0 ? { type, id } : null;
+	return ['answers', 'preview', 'release'].includes(type) && idSegment(id) && rest.length === 0 ? { type, id } : null;
 };
+
+/** What the registration says the counselling is for, as ORISO stores it. */
+const RELATION_LABEL = {
+	SELF_COUNSELLING: 'für sich selbst (Betroffene)',
+	RELATIVE_COUNSELLING: 'als Angehörige',
+	PARENTAL_COUNSELLING: 'als Eltern'
+};
+
+const relationOf = (profile) => (profile?.counsellingRelation ? (RELATION_LABEL[profile.counsellingRelation] ?? profile.counsellingRelation) : null);
+
+/** The counsellor's part of a release: their questions, the registration as a hint, then release. */
+function ReleaseForm({ api, id, onClose, onReleased }) {
+	const [state] = useJson(api, `/case/release/${id}`);
+	const [answers, setAnswers] = useState({});
+	const [missing, setMissing] = useState(new Set());
+	const [sending, setSending] = useState(false);
+	const [error, setError] = useState(null);
+	if (state.loading) {
+		return h(Loading);
+	}
+	if (state.error || !state.data) {
+		return h(Notice, { kind: 'error' }, 'Die Freigabe konnte nicht geladen werden.');
+	}
+	const { title, definition, profile } = state.data;
+	const relation = relationOf(profile);
+	const change = (key, value) => {
+		setAnswers((previous) => {
+			const next = { ...previous };
+			if (value === undefined) {
+				delete next[key];
+			} else {
+				next[key] = value;
+			}
+			return next;
+		});
+		setMissing((previous) => {
+			const next = new Set(previous);
+			next.delete(key);
+			return next;
+		});
+	};
+	const release = async () => {
+		setSending(true);
+		setError(null);
+		try {
+			const data = await requestJson(api, '/case/assignments', 'POST', { questionnaireId: id, answers });
+			onReleased(data);
+		} catch (problem) {
+			if (problem.body?.missing) {
+				setMissing(new Set(problem.body.missing));
+			}
+			setError(problem.message);
+		} finally {
+			setSending(false);
+		}
+	};
+	return h(
+		'div',
+		{ className: 'bf-card bf-stack' },
+		h(
+			'div',
+			{ className: 'bf-row bf-row--between' },
+			h('div', { className: 'bf-grow' }, h('h2', { className: 'bf-title' }, title), h('p', { className: 'bf-small bf-muted' }, 'Diese Angaben machen Sie bei der Freigabe. Die ratsuchende Person sieht sie nicht; sie steuern, welche Fragen sie bekommt.')),
+			h(Button, { kind: 'text', iconName: 'back', onClick: onClose }, 'Übersicht')
+		),
+		relation ? h(Notice, null, `Laut Registrierung sucht die Person Beratung ${relation}.`) : null,
+		h(QuestionForm, { definition, answers, onChange: change, missing, disabled: sending }),
+		error ? h(Notice, { kind: 'error' }, error) : null,
+		h('div', { className: 'bf-row' }, h(Button, { iconName: 'send', disabled: sending, onClick: release }, 'Freigeben'), h(Button, { kind: 'text', onClick: onClose }, 'Abbrechen'))
+	);
+}
 
 function Answers({ api, id, onClose }) {
 	const [state] = useJson(api, `/case/assignments/${id}`);
@@ -88,6 +160,18 @@ export function CaseView(props) {
 	if (view?.type === 'preview') {
 		return h(Preview, { api, id: view.id, onClose: () => setView(null) });
 	}
+	if (view?.type === 'release') {
+		return h(ReleaseForm, {
+			api,
+			id: view.id,
+			onClose: () => setView(null),
+			onReleased: (data) => {
+				setState({ loading: false, data, error: null });
+				tell(notify, 'success', 'Fragebogen freigegeben');
+				setView(null);
+			}
+		});
+	}
 	if (state.loading) {
 		return h(Loading);
 	}
@@ -115,9 +199,22 @@ export function CaseView(props) {
 									'span',
 									{ className: 'bf-small bf-muted' },
 									`Freigegeben am ${formatDate(assignment.releasedAt)}`,
+									assignment.remindedAt ? ` · erinnert am ${formatDate(assignment.remindedAt)}` : '',
 									assignment.submittedAt ? ` · ausgefüllt am ${formatDate(assignment.submittedAt)}` : ''
 								)
 							),
+							!compact && assignment.remindableFrom && Date.parse(assignment.remindableFrom) <= Date.now()
+								? h(
+										Button,
+										{
+											kind: 'outlined',
+											disabled: busy === `remind-${assignment.id}`,
+											onClick: () =>
+												act(`remind-${assignment.id}`, () => requestJson(api, `/case/assignments/${assignment.id}/remind`, 'POST'), 'Erinnerung verschickt')
+										},
+										'Erinnern'
+									)
+								: null,
 							h(StatusChip, { status: assignment.status }),
 							assignment.status === 'submitted'
 								? h(Button, { kind: 'outlined', iconName: 'eye', onClick: () => setView({ type: 'answers', id: assignment.id }) }, 'Antworten')
@@ -144,7 +241,7 @@ export function CaseView(props) {
 	return h(
 		'div',
 		{ className: 'bf-stack' },
-		h('div', null, h('h2', { className: 'bf-title' }, 'Befragungen'), h('p', { className: 'bf-muted' }, 'Geben Sie der ratsuchenden Person einen Fragebogen frei. Sie sehen die Antworten, sobald sie abgeschickt sind.')),
+		h('div', null, h('h2', { className: 'bf-title' }, 'Befragungen'), h('p', { className: 'bf-muted' }, 'Geben Sie der ratsuchenden Person einen Fragebogen frei. Sie sehen die Antworten, sobald sie abgeschickt sind. Ist er nach 7 Tagen noch nicht ausgefüllt, können Sie einmal erinnern.')),
 		h('section', { className: 'bf-stack bf-stack--tight' }, h('div', { className: 'bf-overline' }, 'Freigegeben'), assignmentList),
 		h(
 			'section',
@@ -169,11 +266,13 @@ export function CaseView(props) {
 												iconName: 'send',
 												disabled: busy === instrument.id,
 												onClick: () =>
-													act(
-														instrument.id,
-														() => requestJson(api, '/case/assignments', 'POST', { questionnaireId: instrument.id }),
-														'Fragebogen freigegeben'
-													)
+													instrument.releaseForm
+														? setView({ type: 'release', id: instrument.id })
+														: act(
+																instrument.id,
+																() => requestJson(api, '/case/assignments', 'POST', { questionnaireId: instrument.id }),
+																'Fragebogen freigegeben'
+															)
 											},
 											'Freigeben'
 										),

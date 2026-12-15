@@ -7,7 +7,7 @@ import { createVerifier } from '../src/auth.mjs';
 import { createHost } from '../src/host.mjs';
 import { createStore } from '../src/store.mjs';
 import { openTestPool } from './db.mjs';
-import { sample } from './fixtures.mjs';
+import { followUp, sample } from './fixtures.mjs';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwks = { keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256', use: 'sig' }] };
@@ -424,6 +424,107 @@ describe('questionnaires in counselling', () => {
 	});
 });
 
+describe('a follow-up questionnaire with answers of the counsellor', () => {
+	let instrument;
+	let assignmentId;
+	const asker = askerToken('asker-7');
+	const counsellor = counsellorFor('asker-7');
+	const DAY = 24 * 60 * 60 * 1000;
+
+	it('asks the counsellor at the release, with the registration as a hint', async () => {
+		instrument = await createPublished('instrument', {}, followUp());
+		const listed = (await call('/api/case', { auth: counsellor })).body.instruments.find((item) => item.id === instrument.id);
+		assert.equal(listed.releaseForm, true);
+		const previous = clientProfile;
+		clientProfile = { ...clientProfile, counsellingRelation: 'RELATIVE_COUNSELLING' };
+		const form = await call(`/api/case/release/${instrument.id}`, { auth: counsellor });
+		clientProfile = previous;
+		assert.equal(form.status, 200);
+		assert.deepEqual(form.body.definition.pages.map((page) => page.id), ['release']);
+		assert.equal(form.body.profile.counsellingRelation, 'RELATIVE_COUNSELLING');
+
+		const incomplete = await call('/api/case/assignments', { auth: counsellor, method: 'POST', body: { questionnaireId: instrument.id, answers: { dropout: 'yes' } } });
+		assert.equal(incomplete.status, 422);
+		assert.deepEqual(incomplete.body.missing, ['relation']);
+		assert.equal(takeHostCalls().filter((c) => c.path.endsWith('/notifications')).length, 0);
+
+		const released = await call('/api/case/assignments', {
+			auth: counsellor,
+			method: 'POST',
+			body: { questionnaireId: instrument.id, answers: { dropout: 'yes', relation: 'relative', grade: 'good' } }
+		});
+		assert.equal(released.status, 201);
+		assignmentId = released.body.id;
+	});
+
+	it('lets the client answer only their own questions, steered by the counsellor', async () => {
+		const key = `a-${assignmentId}`;
+		const opened = await call(`/api/me/${key}`, { auth: asker });
+		assert.deepEqual(opened.body.answers, { dropout: 'yes', relation: 'relative' });
+		const saved = await call(`/api/me/${key}`, { auth: asker, method: 'PUT', body: { answers: { dropout: 'no', grade: 'bad' } } });
+		assert.deepEqual(saved.body.answers, { dropout: 'yes', relation: 'relative', grade: 'bad' });
+		const missing = await call(`/api/me/${key}/submit`, { auth: asker, method: 'POST', body: { answers: { grade: 'bad' } } });
+		assert.deepEqual(missing.body.missing, ['reason']);
+		const submitted = await call(`/api/me/${key}/submit`, {
+			auth: asker,
+			method: 'POST',
+			body: { answers: { grade: 'bad', reason: 'keine Zeit', effects: 'mehr Ruhe' } }
+		});
+		assert.equal(submitted.status, 200);
+		const read = await call(`/api/case/assignments/${assignmentId}`, { auth: counsellor });
+		assert.deepEqual(read.body.answers, { dropout: 'yes', relation: 'relative', grade: 'bad', reason: 'keine Zeit', effects: 'mehr Ruhe' });
+	});
+
+	it('lets the counsellor remind the client once, a week after the release', async () => {
+		const released = await call('/api/case/assignments', {
+			auth: counsellor,
+			method: 'POST',
+			body: { questionnaireId: instrument.id, answers: { dropout: 'no', relation: 'self' } }
+		});
+		const id = released.body.id;
+		const open = released.body.assignments.find((assignment) => assignment.id === id);
+		assert.equal(open.remindableFrom, new Date(clock + 7 * DAY).toISOString());
+		takeHostCalls();
+		const early = await call(`/api/case/assignments/${id}/remind`, { auth: counsellor, method: 'POST' });
+		assert.equal(early.status, 409);
+
+		const start = clock;
+		clock += 8 * DAY;
+		try {
+			const reminded = await call(`/api/case/assignments/${id}/remind`, { auth: counsellor, method: 'POST' });
+			assert.equal(reminded.status, 200);
+			const entry = reminded.body.assignments.find((assignment) => assignment.id === id);
+			assert.equal(entry.remindedAt, new Date(clock).toISOString());
+			assert.equal(entry.remindableFrom, null);
+			const calls = takeHostCalls();
+			const notification = calls.find((c) => c.path.endsWith('/notifications'));
+			assert.equal(notification.body.recipient, 'asker');
+			assert.equal(notification.body.title.de, 'Erinnerung: Fragebogen');
+			assert.deepEqual(notification.body.actions[0].target.params, { item: `a-${id}` });
+			assert.ok(calls.some((c) => c.path.endsWith('/audit') && c.body.action === 'questionnaire.reminded'));
+			assert.equal((await call(`/api/case/assignments/${id}/remind`, { auth: counsellor, method: 'POST' })).status, 409);
+			// A submitted one cannot be reminded.
+			assert.equal((await call(`/api/case/assignments/${assignmentId}/remind`, { auth: counsellor, method: 'POST' })).status, 409);
+		} finally {
+			clock = start;
+		}
+		await call(`/api/case/assignments/${id}`, { auth: counsellor, method: 'DELETE' });
+	});
+
+	it('is not possible in an evaluation', async () => {
+		const created = await call('/api/admin/questionnaires', {
+			auth: globalAdmin,
+			method: 'POST',
+			body: { kind: 'evaluation', definition: followUp(), audience: { roles: ['asker'] } }
+		});
+		assert.equal(created.status, 201);
+		assert.ok(created.body.problems.includes('Eine Evaluation kann keine Seiten für die Beratung haben.'));
+		const publish = await call(`/api/admin/questionnaires/${created.body.id}/status`, { auth: globalAdmin, method: 'POST', body: { status: 'active' } });
+		assert.equal(publish.status, 422);
+		await call(`/api/admin/questionnaires/${created.body.id}`, { auth: globalAdmin, method: 'DELETE' });
+	});
+});
+
 describe('evaluations', () => {
 	let evaluation;
 
@@ -585,7 +686,8 @@ describe('older hosts', () => {
 describe('lifecycle and statistics', () => {
 	it('counts per Träger for the AddonService', async () => {
 		const stats = await call('/stats?tenantId=1', { auth: service });
-		assert.equal(stats.body.values.submitted, 1);
+		// asker-1's questionnaire and asker-7's follow-up.
+		assert.equal(stats.body.values.submitted, 2);
 		// One counsellor's and one client's evaluation response (postcode filter).
 		assert.equal(stats.body.values.evaluations, 2);
 		assert.equal((await call('/stats?tenantId=1', { auth: askerToken('x') })).status, 403);
@@ -595,7 +697,8 @@ describe('lifecycle and statistics', () => {
 		const event = await call('/events', { auth: service, method: 'POST', body: { id: 'e1', type: 'user.deleted', userId: 'asker-1' } });
 		assert.equal(event.status, 204);
 		assert.equal((await call('/api/me', { auth: askerToken('asker-1') })).body.items.length, 0);
-		assert.equal((await call('/stats?tenantId=1', { auth: service })).body.values.submitted, 0);
+		// asker-7's follow-up stays.
+		assert.equal((await call('/stats?tenantId=1', { auth: service })).body.values.submitted, 1);
 		assert.equal((await call('/events', { auth: askerToken('x'), method: 'POST', body: {} })).status, 403);
 	});
 });
