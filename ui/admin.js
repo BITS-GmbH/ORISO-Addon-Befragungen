@@ -646,7 +646,7 @@ function AudienceEditor({ value, onChange, ownTenant }) {
 				? h(Field, { label: 'Träger', hint: 'Diese Evaluation erreicht nur Personen dieses Trägers.' }, h('input', { className: 'bf-input', value: `Träger ${ownTenant}`, disabled: true }))
 				: h(Field, { label: 'Nur diese Träger (IDs)', hint: 'Mehrere mit Komma trennen. Leer: alle.' }, h('input', { className: 'bf-input', value: tenantText, onChange: (e) => { setTenantText(e.target.value); setAudience({ tenantIds: parseList(e.target.value).map(Number).filter(Number.isInteger) }); } })),
 			h(Field, { label: 'Nur diese Beratungsstellen (IDs)', hint: 'Leer: alle.' }, h('input', { className: 'bf-input', value: agencyText, onChange: (e) => { setAgencyText(e.target.value); setAudience({ agencyIds: parseList(e.target.value).map(Number).filter(Number.isInteger) }); } })),
-			h(Field, { label: 'Nur Postleitzahlen beginnend mit', hint: 'z. B. 80, 81. ORISO gibt die PLZ bisher nur im Fall der Beratung an Add-ons, nicht für Evaluationen; bis dahin erreicht ein PLZ-Filter niemanden.' }, h('input', { className: 'bf-input', value: postcodeText, onChange: (e) => { setPostcodeText(e.target.value); setAudience({ postcodes: parseList(e.target.value).filter((p) => /^\d{1,5}$/.test(p)) }); } }))
+			h(Field, { label: 'Nur Postleitzahlen beginnend mit', hint: 'z. B. 80, 81. Gilt für Ratsuchende (PLZ aus der Registrierung); Beratende haben keine PLZ und werden mit diesem Filter nicht erreicht.' }, h('input', { className: 'bf-input', value: postcodeText, onChange: (e) => { setPostcodeText(e.target.value); setAudience({ postcodes: parseList(e.target.value).filter((p) => /^\d{1,5}$/.test(p)) }); } }))
 		)
 	);
 }

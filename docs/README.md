@@ -11,7 +11,7 @@ Strukturierte Befragungen für die Beratung und für die Evaluation der Plattfor
 
 **Evaluationen**
 
-- Globale Admins erstellen eigene Befragungen für Ratsuchende und/oder Beratende, mit Zeitraum und optionalen Filtern (Träger, Beratungsstelle).
+- Globale Admins erstellen eigene Befragungen für Ratsuchende und/oder Beratende, mit Zeitraum und optionalen Filtern (Träger, Beratungsstelle, Postleitzahl der Ratsuchenden).
 - Träger-Admins erstellen Evaluationen für ihren eigenen Träger und sehen nur deren Ergebnisse.
 - Wer zur Zielgruppe gehört, sieht die Befragung mit dem Hinweis „Neu“ in der Navigation und kann teilnehmen oder ablehnen.
 

@@ -47,7 +47,10 @@ let clientProfile = {
 	topic: { id: 7, name: 'Alkohol' },
 	postcode: '80331',
 	age: '3',
-	state: null
+	state: null,
+	userAge: 34,
+	gender: 'female',
+	counsellingRelation: null
 };
 let hostCalls = [];
 // An older host refuses notifications with action buttons.
@@ -403,7 +406,7 @@ describe('questionnaires in counselling', () => {
 		assert.match(lines[0], /"Freigabe-ID";"Beratungstyp";"Thema";"Themen-ID";"PLZ";"Alter \(Code\)";"Bundesland \(Code\)"/);
 		assert.match(lines[1], /"Ratsuchende";"1";"3";"asker-1"/);
 		// The registration data of the client profile at the release, without the username.
-		assert.match(lines[1], /;"0";"Alkohol";"7";"80331";"3";"";/);
+		assert.match(lines[1], /;"0";"Alkohol";"7";"80331";"3";"";"34";"female";"";/);
 		assert.doesNotMatch(csv.body, /ratsuchend-9/);
 		assert.match(lines[1], /"Glücksspiel"/);
 		assert.match(lines[1], /"Sportwetten"/);
@@ -452,6 +455,28 @@ describe('evaluations', () => {
 		const declined = await call(`/api/me/e-${evaluation.id}/decline`, { auth: consultant, method: 'POST' });
 		assert.equal(declined.status, 200);
 		assert.equal((await call('/api/me', { auth: consultant })).body.items[0].status, 'declined');
+	});
+
+	it('filters clients by the postcode of their registration and keeps their registration data', async () => {
+		const byPostcode = await createPublished('evaluation', { audience: { roles: ['asker'], postcodes: ['80'] } });
+		const registration = (sessionId, postcode) => ({ sessionId, agencyId: 1, consultingType: 0, topic: { id: 7, name: 'Alkohol' }, postcode, age: '3', state: null, userAge: 40, gender: 'male', counsellingRelation: null });
+		contexts = {
+			'asker-munich': { agencyIds: [1], sessions: [], registration: [registration(5, '10115'), registration(8, '80331')] },
+			'asker-berlin': { agencyIds: [1], sessions: [], registration: [registration(6, '10115')] }
+		};
+		const key = `e-${byPostcode.id}`;
+		assert.ok((await call('/api/me', { auth: askerToken('asker-munich') })).body.items.some((item) => item.key === key));
+		assert.ok(!(await call('/api/me', { auth: askerToken('asker-berlin') })).body.items.some((item) => item.key === key));
+		const sent = await call(`/api/me/${key}/submit`, {
+			auth: askerToken('asker-munich'),
+			method: 'POST',
+			body: { answers: { substance: 'alc' } }
+		});
+		assert.equal(sent.status, 200);
+		const csv = await call(`/api/admin/questionnaires/${byPostcode.id}/export?format=codes`, { auth: globalAdmin });
+		// The newest session's registration data.
+		assert.match(csv.body, /;"0";"Alkohol";"7";"80331";"3";"";"40";"male";"";/);
+		await call(`/api/admin/questionnaires/${byPostcode.id}/status`, { auth: globalAdmin, method: 'POST', body: { status: 'closed' } });
 	});
 
 	it('filters by agency through the host context', async () => {
@@ -561,7 +586,8 @@ describe('lifecycle and statistics', () => {
 	it('counts per Träger for the AddonService', async () => {
 		const stats = await call('/stats?tenantId=1', { auth: service });
 		assert.equal(stats.body.values.submitted, 1);
-		assert.equal(stats.body.values.evaluations, 1);
+		// One counsellor's and one client's evaluation response (postcode filter).
+		assert.equal(stats.body.values.evaluations, 2);
 		assert.equal((await call('/stats?tenantId=1', { auth: askerToken('x') })).status, 403);
 	});
 

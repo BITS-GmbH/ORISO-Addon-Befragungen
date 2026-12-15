@@ -1,8 +1,9 @@
 // Who an evaluation is addressed to, and what is known about a participant to decide it and to
-// store with the answers. A client's own context holds no registration data (the host offers the
-// client profile only in a counsellor's case), so a postcode filter matches once it does.
+// store with the answers. A client's own context holds the registration data of their sessions
+// (`registration`, manifest `context: ["client.profile"]`); counsellors have none.
 
 import { hasRole } from './auth.mjs';
+import { newestProfile } from './profile.mjs';
 
 export const ROLES = { asker: 'Ratsuchende', consultant: 'Beratende' };
 
@@ -85,16 +86,19 @@ export const createParticipants = ({ host, ttlMs = 60_000, now = () => Date.now(
 	return {
 		/** Role and Träger only; enough unless a filter needs more. */
 		basic: (claims) => ({ role: roleOf(claims), tenantId: Number(claims.tenantId) }),
-		/** Including agencies and postcodes, as far as the host offers them. */
+		/**
+		 * Including agencies, the postcodes of all of a client's sessions and, as `profile`, the
+		 * registration data of the newest session, as far as the host offers them.
+		 */
 		async full(claims) {
 			const ctx = await context(claims);
-			const sessions = Array.isArray(ctx?.sessions) ? ctx.sessions : [];
+			const registration = Array.isArray(ctx?.registration) ? ctx.registration : [];
 			return {
 				role: roleOf(claims),
 				tenantId: Number(claims.tenantId),
 				agencyIds: Array.isArray(ctx?.agencyIds) ? ctx.agencyIds.map(Number) : [],
-				// Postcodes, once the host offers them in a client's own context (see README).
-				postcodes: sessions.map((session) => session.postcode).filter((p) => typeof p === 'string' && p)
+				postcodes: registration.map((entry) => entry?.postcode).filter((p) => typeof p === 'string' && p),
+				profile: newestProfile(registration)
 			};
 		}
 	};

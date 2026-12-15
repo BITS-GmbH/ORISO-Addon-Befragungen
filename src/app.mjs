@@ -252,8 +252,9 @@ export const createApp = ({
 	};
 
 	/**
-	 * What is stored with the answers: role, Träger, agencies and, for a release, the registration
-	 * data of the client profile the counsellor saw when releasing.
+	 * What is stored with the answers: role, Träger, agencies and the registration data: for a
+	 * release that of the client profile the counsellor saw when releasing, for an evaluation that
+	 * of the client's newest session.
 	 */
 	const metadataFor = async (claims, item) => {
 		const participant = await participants.full(claims);
@@ -266,7 +267,12 @@ export const createApp = ({
 				profile: item.assignment.clientProfile ?? null
 			};
 		}
-		return { role: participant.role, tenantId: participant.tenantId, agencyIds: participant.agencyIds };
+		return {
+			role: participant.role,
+			tenantId: participant.tenantId,
+			agencyIds: participant.agencyIds,
+			profile: participant.profile ?? null
+		};
 	};
 
 	const responseKey = (claims, tenantId, item) => ({

@@ -164,8 +164,18 @@ describe('coded export', () => {
 		const csv = toCodedCsv({ questionnaire: { id: 'q1', definition: cleaned }, revisions: [{ revision: 1, definition: cleaned }], responses });
 		assert.ok(csv.startsWith('﻿'));
 		const [header, first, second] = csv.slice(1).trim().split('\r\n').map((line) => line.split(',').map((cell) => cell.replace(/^"|"$/g, '')));
-		assert.deepEqual(header.slice(9, 15), ['consulting_type', 'topic', 'topic_id', 'postcode', 'age_code', 'state_code']);
-		assert.deepEqual(header.slice(15), ['help_none', 'help_friends', 'help_txt', 'pgsi1', 'pgsi2', 'tage', 'warum', 'bezskala', 'art', 'art_2_txt']);
+		assert.deepEqual(header.slice(9, 18), [
+			'consulting_type',
+			'topic',
+			'topic_id',
+			'postcode',
+			'age_code',
+			'state_code',
+			'age_years',
+			'gender',
+			'counselling_relation'
+		]);
+		assert.deepEqual(header.slice(18), ['help_none', 'help_friends', 'help_txt', 'pgsi1', 'pgsi2', 'tage', 'warum', 'bezskala', 'art', 'art_2_txt']);
 		const row = (line) => Object.fromEntries(header.map((name, index) => [name, line[index]]));
 		assert.deepEqual(
 			{ ...row(first) },

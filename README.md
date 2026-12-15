@@ -9,7 +9,7 @@ Two uses, agreed with delphi on 2026-12-08:
    (currently three). A counsellor releases one to a client, the client fills it in, the
    counsellor reads the answers. Global admins see the results and export them.
 2. **Evaluations.** Global admins build a survey of their own, address it to clients and/or
-   counsellors for a period, optionally filtered (Träger, agency, later postcode), and export the
+   counsellors for a period, optionally filtered (Träger, agency, postcode of clients), and export the
    answers. Träger admins do the same for their own Träger.
 
 | Who | Where (slot) | What |
@@ -77,19 +77,21 @@ Two uses, agreed with delphi on 2026-12-08:
   withdrawn, published, closed, exported → audit. A host without notification buttons answers 400;
   the notification then goes out once more without them. Before a new release the Träger's DPA
   gate is checked.
-- Client profile: the manifest asks for `context: ["client.profile"]`. On a release the add-on
-  reads the client profile of the case from the host (`/context?subject=asker`) and keeps consulting
-  type, topic, postcode and the registration codes for age and Bundesland with the release (no
-  username, no display name). They go into the export with the client's answers. Evaluations have
-  none: the host offers the profile only in a counsellor's case.
+- Registration data: the manifest asks for `context: ["client.profile"]`. On a release the add-on
+  reads the client profile of the case from the host (`/context?subject=asker`) and keeps it with
+  the release; a client's own `/context` holds `registration` per session, which the postcode filter
+  of evaluations uses and whose newest session is kept with an evaluation response. Kept are
+  consulting type, topic, postcode, the codes for age and Bundesland, age in years, gender and
+  counselling relation (no username, no display name); they go into the export. Counsellors have
+  none, so a postcode filter never reaches them.
 - Location and history: the participant page (path `<key>`) and the case panel (paths
   `answers/<release>`, `preview/<questionnaire>`) keep their view in the browser URL and history
   when the host passes `location` and `navigateApp`; notification params open the view and become a
   path. Without them (older hosts, `consultant.asker-profile`, ORISO-Admin) the view is kept in state.
 - Export: CSV (UTF-8 BOM), one row per submitted response with role, Träger, agencies, user id,
-  release id and, for releases, the client profile (consulting type, topic, topic id, postcode, age
-  and Bundesland codes; coded: `consulting_type`, `topic`, `topic_id`, `postcode`, `age_code`,
-  `state_code`). Two forms: with question and answer texts (semicolons, for Excel), or with variable
+  release id and, for clients, the registration data (consulting type, topic, topic id, postcode,
+  age and Bundesland codes, age, gender, relation; coded: `consulting_type`, `topic`, `topic_id`,
+  `postcode`, `age_code`, `state_code`, `age_years`, `gender`, `counselling_relation`). Two forms: with question and answer texts (semicolons, for Excel), or with variable
   names and codes (`?format=codes`): one column per single choice (option code, its free text in
   an own column), per multiple-choice option (selected / not selected code, or its free text), per
   matrix row (code of the column) and per other question; not shown or not answered gives the
@@ -110,10 +112,10 @@ Two uses, agreed with delphi on 2026-12-08:
 
 ## Open
 
-- **Registration data for evaluations**: the host offers the client profile only in a
-  counsellor's case, so releases carry it but evaluations do not, and the postcode filter of an
-  evaluation matches nobody yet. `src/audience.mjs` reads `postcode` per session from a client's own
-  `/context` once the core adds it. Gender and relation are not in the client profile.
+- **Registration data needs** UserService and AddonService with the registration data of a
+  client's own sessions (`/users/addon-context/registration`); older ones send none, and a postcode
+  filter then reaches nobody. Gender, age and relation are only there if the Träger's registration
+  asks for them.
 - **Push for evaluations** (e-mail or push to everyone in the audience): the host API only
   notifies the token's user, a session's client or its counsellors. Needs a host API extension.
 - **Reminders** for unfinished questionnaires: same limitation, needs a host-side trigger.
