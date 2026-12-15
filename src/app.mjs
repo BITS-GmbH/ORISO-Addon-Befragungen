@@ -12,6 +12,7 @@ import {
 	counsellorPart,
 	hasCounsellorPart,
 	missingRequired,
+	prefillAnswers,
 	summarize,
 	withReleaseAnswers
 } from './survey.mjs';
@@ -117,6 +118,7 @@ export const createApp = ({
 	store,
 	verify,
 	host = null,
+	tools = null,
 	uiFiles = UI_FILES,
 	now = () => Date.now(),
 	globalTenantId = 0
@@ -443,10 +445,18 @@ export const createApp = ({
 			if (!questionnaire || questionnaire.kind !== 'instrument' || questionnaire.status !== 'active') {
 				return json(res, 404, { error: 'not found' });
 			}
+			const definition = counsellorPart(questionnaire.definition);
+			const wantsTools = definition.pages.some((page) => page.questions.some((question) => question.prefill === 'released-tools'));
+			const [profile, releasedTools] = await Promise.all([
+				host && claims.sessionId ? host.clientProfile(claims).then(profileOf) : null,
+				tools && wantsTools ? tools.releasedTools(claims) : null
+			]);
 			return json(res, 200, {
 				title: titleOf(questionnaire),
-				definition: counsellorPart(questionnaire.definition),
-				profile: host && claims.sessionId ? profileOf(await host.clientProfile(claims)) : null
+				definition,
+				profile,
+				releasedTools,
+				answers: prefillAnswers(definition, { releasedTools })
 			});
 		}
 		if (path === '/api/case/assignments' && req.method === 'POST') {

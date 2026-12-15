@@ -66,6 +66,32 @@ export const isAnswerable = (question) => QUESTION_TYPES[question.type]?.answer 
  */
 export const isCounsellorPage = (page) => page?.byCounsellor === true;
 
+/** Where a question of the counsellor can be filled in from before the release. */
+export const PREFILLS = { 'released-tools': 'Freigegebene Beratungstools' };
+
+const normal = (text) => String(text ?? '').trim().toLocaleLowerCase('de');
+
+/**
+ * Answers to prefill for the counsellor's questions that name a source: for `released-tools` the
+ * options of a multiple choice whose text (or code) is the title (or id) of a tool released to the
+ * client. The counsellor can still change them.
+ */
+export const prefillAnswers = (definition, { releasedTools } = {}) => {
+	const answers = {};
+	for (const page of (definition?.pages ?? []).filter(isCounsellorPage)) {
+		for (const question of page.questions) {
+			if (question.prefill === 'released-tools' && question.type === 'multi' && Array.isArray(releasedTools)) {
+				const names = new Set(releasedTools.flatMap((tool) => [normal(tool.title), normal(tool.id)]));
+				const chosen = question.options.filter((option) => !option.exclusive && (names.has(normal(option.label)) || (option.code && names.has(normal(option.code)))));
+				if (chosen.length > 0) {
+					answers[question.id] = chosen.map((option) => option.id);
+				}
+			}
+		}
+	}
+	return answers;
+};
+
 /** The counsellor's part of a definition: only the pages filled in at the release. */
 export const counsellorPart = (definition) => ({ ...definition, pages: (definition?.pages ?? []).filter(isCounsellorPage) });
 
@@ -312,6 +338,9 @@ export const cleanDefinition = (input, newId) => {
 			if (type === 'slider') {
 				question.minLabel = str(questionIn.minLabel, LIMITS.option);
 				question.maxLabel = str(questionIn.maxLabel, LIMITS.option);
+			}
+			if (type === 'multi' && pageIn?.byCounsellor === true && Object.hasOwn(PREFILLS, questionIn.prefill)) {
+				question.prefill = questionIn.prefill;
 			}
 			const questionShowIf = showIf(questionIn.showIf, name);
 			if (questionShowIf) {

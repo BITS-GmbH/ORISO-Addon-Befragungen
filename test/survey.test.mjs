@@ -8,6 +8,7 @@ import {
 	counsellorPart,
 	formatAnswer,
 	missingRequired,
+	prefillAnswers,
 	summarize,
 	visibility,
 	withReleaseAnswers
@@ -155,5 +156,22 @@ describe('pages the counsellor fills in at the release', () => {
 		assert.deepEqual(visibility(definition, answers).pages, [0, 1, 2, 3]);
 		assert.deepEqual(missingRequired(definition, withReleaseAnswers(definition, { grade: 'good' }, release)), ['reason']);
 		assert.deepEqual(visibility(definition, withReleaseAnswers(definition, {}, { dropout: 'no', relation: 'self' }), { client: true }).pages, [1]);
+	});
+});
+
+describe('prefilling the counsellor questions', () => {
+	it('keeps the source only on a multiple choice of the counsellor', () => {
+		const { definition } = cleanDefinition(followUp(), newId);
+		assert.equal(definition.pages[0].questions[1].prefill, 'released-tools');
+		const elsewhere = followUp();
+		elsewhere.pages[1].questions[0].prefill = 'released-tools';
+		assert.equal(cleanDefinition(elsewhere, newId).definition.pages[1].questions[0].prefill, undefined);
+	});
+
+	it('chooses the options named like a released tool, by title or code', () => {
+		const tools = [{ id: 'goals', title: 'Ausgangssituation und Ziele' }, { id: 'x', title: ' motivationswaage ' }];
+		assert.deepEqual(prefillAnswers(followUp(), { releasedTools: tools }), { tools: ['balance', 'goals'] });
+		assert.deepEqual(prefillAnswers(followUp(), { releasedTools: [] }), {});
+		assert.deepEqual(prefillAnswers(followUp(), {}), {});
 	});
 });

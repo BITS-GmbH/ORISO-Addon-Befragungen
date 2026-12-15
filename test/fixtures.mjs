@@ -66,6 +66,17 @@ export const followUp = () => ({
 					]
 				},
 				{
+					id: 'tools',
+					type: 'multi',
+					label: 'Welche Tools hat die Person bekommen?',
+					prefill: 'released-tools',
+					options: [
+						{ id: 'balance', label: 'Motivationswaage' },
+						{ id: 'goals', label: 'Ziele', code: 'goals' },
+						{ id: 'none', label: 'keine', exclusive: true }
+					]
+				},
+				{
 					id: 'relation',
 					type: 'single',
 					label: 'Beratung für',

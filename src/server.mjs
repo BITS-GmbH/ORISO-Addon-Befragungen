@@ -3,6 +3,7 @@ import { createVerifier } from './auth.mjs';
 import { migrate } from './db/migrate.mjs';
 import { openPool } from './db/pool.mjs';
 import { createHost } from './host.mjs';
+import { createTools } from './tools.mjs';
 import { NAME } from './manifest.mjs';
 import { seedPresets } from './presets/index.mjs';
 import { createStore } from './store.mjs';
@@ -29,6 +30,8 @@ const server = createApp({
 	store,
 	verify,
 	host: createHost({ url: `${ADDONSERVICE}/addons/host` }),
+	// Optional: the Beratungstools add-on in the cluster, to prefill the tools a client was given.
+	tools: process.env.BERATUNGSTOOLS_URL ? createTools({ url: process.env.BERATUNGSTOOLS_URL }) : null,
 	globalTenantId: Number(process.env.GLOBAL_TENANT_ID ?? 0)
 });
 

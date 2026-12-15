@@ -474,7 +474,7 @@ function QuestionExport({ question, set }) {
 	);
 }
 
-function QuestionEditor({ question, index, count, candidates, onChange, onMove, onDelete }) {
+function QuestionEditor({ question, index, count, candidates, onChange, onMove, onDelete, byCounsellor }) {
 	const set = (patch) => onChange({ ...question, ...patch });
 	const type = QUESTION_TYPES[question.type];
 	const changeType = (next) => {
@@ -516,6 +516,14 @@ function QuestionEditor({ question, index, count, candidates, onChange, onMove, 
 		h(Field, { label: question.type === 'info' ? 'Text' : 'Hilfetext (optional)' }, h('textarea', { className: 'bf-textarea', style: { minHeight: '60px' }, value: question.help, maxLength: 2000, onChange: (e) => set({ help: e.target.value }) })),
 		question.type === 'matrix' ? h(RowsEditor, { question, set }) : null,
 		type.options ? h(OptionsEditor, { question, set }) : null,
+		byCounsellor && question.type === 'multi'
+			? h(
+					'label',
+					{ className: 'bf-check', title: 'Vorausgewählt werden die Antwortoptionen, deren Text der Name eines Tools ist (z. B. „Motivationswaage“). Die Beratung kann die Auswahl ändern.' },
+					h('input', { type: 'checkbox', checked: question.prefill === 'released-tools', onChange: (e) => set({ prefill: e.target.checked ? 'released-tools' : undefined }) }),
+					'Mit den Tools vorausfüllen, die die Person im Add-on Beratungstools bekommen hat'
+				)
+			: null,
 		question.type === 'number' || question.type === 'slider' ? h(RangeEditor, { question, set }) : null,
 		type.answer ? h(QuestionExport, { question, set }) : null,
 		h(ConditionEditor, { value: question.showIf, candidates, onChange: (showIf) => set({ showIf: showIf ?? undefined }) })
@@ -608,6 +616,7 @@ function DefinitionEditor({ definition, onChange, kind }) {
 						index: questionIndex,
 						count: page.questions.length,
 						candidates,
+						byCounsellor: page.byCounsellor === true,
 						onChange: (next) => setPage(pageIndex, { ...page, questions: page.questions.map((q) => (q.id === question.id ? next : q)) }),
 						onMove: (delta) => setPage(pageIndex, { ...page, questions: move(page.questions, questionIndex, delta) }),
 						onDelete: () => setPage(pageIndex, { ...page, questions: page.questions.filter((q) => q.id !== question.id) })

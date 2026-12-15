@@ -22,17 +22,22 @@ const relationOf = (profile) => (profile?.counsellingRelation ? (RELATION_LABEL[
 /** The counsellor's part of a release: their questions, the registration as a hint, then release. */
 function ReleaseForm({ api, id, onClose, onReleased }) {
 	const [state] = useJson(api, `/case/release/${id}`);
-	const [answers, setAnswers] = useState({});
-	const [missing, setMissing] = useState(new Set());
-	const [sending, setSending] = useState(false);
-	const [error, setError] = useState(null);
 	if (state.loading) {
 		return h(Loading);
 	}
 	if (state.error || !state.data) {
 		return h(Notice, { kind: 'error' }, 'Die Freigabe konnte nicht geladen werden.');
 	}
-	const { title, definition, profile } = state.data;
+	return h(ReleaseAnswers, { api, id, data: state.data, onClose, onReleased });
+}
+
+/** The form itself, started with what could be filled in before (e.g. the tools a client had). */
+function ReleaseAnswers({ api, id, data, onClose, onReleased }) {
+	const [answers, setAnswers] = useState(data.answers ?? {});
+	const [missing, setMissing] = useState(new Set());
+	const [sending, setSending] = useState(false);
+	const [error, setError] = useState(null);
+	const { title, definition, profile, releasedTools } = data;
 	const relation = relationOf(profile);
 	const change = (key, value) => {
 		setAnswers((previous) => {
@@ -75,6 +80,13 @@ function ReleaseForm({ api, id, onClose, onReleased }) {
 			h(Button, { kind: 'text', iconName: 'back', onClick: onClose }, 'Übersicht')
 		),
 		relation ? h(Notice, null, `Laut Registrierung sucht die Person Beratung ${relation}.`) : null,
+		releasedTools?.length
+			? h(
+					Notice,
+					null,
+					`Im Add-on Beratungstools bekommen: ${releasedTools.map((tool) => (tool.withdrawnAt ? `${tool.title} (zurückgenommen)` : tool.title)).join(', ')}. Passende Antworten sind vorausgewählt.`
+				)
+			: null,
 		h(QuestionForm, { definition, answers, onChange: change, missing, disabled: sending }),
 		error ? h(Notice, { kind: 'error' }, error) : null,
 		h('div', { className: 'bf-row' }, h(Button, { iconName: 'send', disabled: sending, onClick: release }, 'Freigeben'), h(Button, { kind: 'text', onClick: onClose }, 'Abbrechen'))

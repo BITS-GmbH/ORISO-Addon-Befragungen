@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { createApp } from '../src/app.mjs';
 import { createVerifier } from '../src/auth.mjs';
 import { createHost } from '../src/host.mjs';
+import { createTools } from '../src/tools.mjs';
 import { createStore } from '../src/store.mjs';
 import { openTestPool } from './db.mjs';
 import { followUp, sample } from './fixtures.mjs';
@@ -53,6 +54,9 @@ let clientProfile = {
 	counsellingRelation: null
 };
 let hostCalls = [];
+// What the Beratungstools add-on says the case's client was given (null: it answers 404).
+let releasedTools = null;
+let toolsCalls = [];
 // An older host refuses notifications with action buttons.
 let refuseActions = false;
 let server;
@@ -65,6 +69,11 @@ const subOf = (authorization) =>
 
 const startHost = () =>
 	createServer(async (req, res) => {
+		if (req.url === '/internal/case/released-tools?lang=de') {
+			toolsCalls.push(subOf(req.headers.authorization));
+			res.writeHead(releasedTools ? 200 : 404, { 'Content-Type': 'application/json' });
+			return res.end(JSON.stringify(releasedTools ? { tools: releasedTools } : { error: 'not found' }));
+		}
 		if (req.url === '/addons/host/gates') {
 			res.writeHead(200, { 'Content-Type': 'application/json' });
 			return res.end(JSON.stringify(gates));
@@ -137,6 +146,7 @@ before(async () => {
 		store: createStore(pool),
 		verify,
 		host: createHost({ url: hostUrl, fetchImpl, timeoutMs: 500 }),
+		tools: createTools({ url: `http://127.0.0.1:${hostServer.address().port}`, fetchImpl, timeoutMs: 500 }),
 		now: () => clock
 	});
 	await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -442,6 +452,21 @@ describe('a follow-up questionnaire with answers of the counsellor', () => {
 		assert.equal(form.status, 200);
 		assert.deepEqual(form.body.definition.pages.map((page) => page.id), ['release']);
 		assert.equal(form.body.profile.counsellingRelation, 'RELATIVE_COUNSELLING');
+		// Without Beratungstools nothing is prefilled.
+		assert.equal(form.body.releasedTools, null);
+		assert.deepEqual(form.body.answers, {});
+
+		releasedTools = [
+			{ id: 'balance', title: 'Motivationswaage', releasedAt: '2026-11-01T10:00:00.000Z', withdrawnAt: null },
+			{ id: 'goals', title: 'Ausgangssituation und Ziele', releasedAt: '2026-11-01T10:00:00.000Z', withdrawnAt: '2026-11-05T10:00:00.000Z' },
+			{ id: 'emergency-kit', title: 'Notfallkoffer', releasedAt: '2026-11-02T10:00:00.000Z', withdrawnAt: null }
+		];
+		toolsCalls = [];
+		const prefilled = await call(`/api/case/release/${instrument.id}`, { auth: counsellor });
+		releasedTools = null;
+		assert.deepEqual(prefilled.body.answers, { tools: ['balance', 'goals'] });
+		assert.equal(prefilled.body.releasedTools.length, 3);
+		assert.deepEqual(toolsCalls, ['consultant-1']);
 
 		const incomplete = await call('/api/case/assignments', { auth: counsellor, method: 'POST', body: { questionnaireId: instrument.id, answers: { dropout: 'yes' } } });
 		assert.equal(incomplete.status, 422);

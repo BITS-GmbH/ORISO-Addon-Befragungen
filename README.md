@@ -41,6 +41,9 @@ Two uses, agreed with delphi on 2026-12-08:
   a relative". They lead the questionnaire, the client never sees them, and later questions and
   pages can depend on their answers like on any other. The client cannot give or change those
   answers; they are stored with the release and become part of the response and the export.
+- A multiple choice on such a page can be prefilled with the tools the client was given in the
+  Beratungstools add-on (`prefill: "released-tools"`): options whose text is a tool's title (or
+  whose code is its id) are chosen, also for withdrawn tools; the counsellor can change them.
 - Required questions are checked per page and again on submit (server side).
 - Definitions are versioned. A draft is changed in place; once a questionnaire was handed out,
   each changed save becomes a new revision. Responses keep the revision they started with, the
@@ -93,6 +96,12 @@ Two uses, agreed with delphi on 2026-12-08:
   consulting type, topic, postcode, the codes for age and Bundesland, age in years, gender and
   counselling relation (no username, no display name); they go into the export. Counsellors have
   none, so a postcode filter never reaches them.
+- Beratungstools (optional, `BERATUNGSTOOLS_URL`, e.g. `http://addon-beratungstools.addons.svc:8080`):
+  for the release form the add-on reads `GET /internal/case/released-tools` of that add-on inside
+  the cluster with its own token of the counsellor's request, like Beratungstools' `dokumentation`
+  reader (ADR-034 has no add-on to add-on route yet). Beratungstools must list `befragungen` in its
+  `TRUSTED_READERS`, and the NetworkPolicy must allow the connection. Without it nothing is
+  prefilled.
 - Location and history: the participant page (path `<key>`) and the case panel (paths
   `answers/<release>`, `preview/<questionnaire>`) keep their view in the browser URL and history
   when the host passes `location` and `navigateApp`; notification params open the view and become a
