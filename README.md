@@ -10,14 +10,15 @@ Two uses, agreed with delphi on 2026-12-08:
    counsellor reads the answers. Global admins see the results and export them.
 2. **Evaluations.** Global admins build a survey of their own, address it to clients and/or
    counsellors for a period, optionally filtered (Träger, agency, later postcode), and export the
-   answers.
+   answers. Träger admins do the same for their own Träger.
 
 | Who | Where (slot) | What |
 |---|---|---|
 | Client | own page (`asker.navigation`) | Released questionnaires and evaluations addressed to them: fill in page by page, drafts saved on the way, review, send; earlier answers read only |
 | Counsellor | own page (`consultant.navigation`) | Evaluations addressed to counsellors |
 | Counsellor | case view (`consultant.session`), client profile (`consultant.asker-profile`) | Release a questionnaire or withdraw an unfinished release, follow its state, read submitted answers; preview without saving |
-| Global admin | ORISO-Admin (`admin.navigation`, `admin.page` on older hosts) | Editor for questionnaires and evaluations (pages, question types, conditions, audience, period), publish and close, results per question, CSV export |
+| Global admin | ORISO-Admin (`admin.navigation`, `admin.page` on older hosts), app `editor` | Editor for questionnaires and evaluations (pages, question types, conditions, audience, period), publish and close, results per question, CSV export |
+| Träger admin | ORISO-Admin (`admin.navigation`, `admin.page`), app `tenant-editor` | The same for evaluations of their own Träger; questionnaires for counselling stay with the global admins |
 
 ## The questionnaire model (`src/survey.mjs`, shared with the UI)
 
@@ -48,7 +49,13 @@ Two uses, agreed with delphi on 2026-12-08:
   admin page (`"admin": "platform"`): the AddonService lists it for SuperAdmins once the add-on is
   on globally. Older AddonServices send no `adminLevel`; then a `tenant-admin` in the platform
   tenant (`tenantId` 0, `GLOBAL_TENANT_ID`) counts, and the add-on must have a mode other than
-  `OFF` for tenant 0 (e.g. `ON_HIDDEN`). Träger admins get 403 and do not see the app.
+  `OFF` for tenant 0 (e.g. `ON_HIDDEN`).
+- **Träger admin** = `adminLevel: "tenant"` (`tenant-admin`, `single-tenant-admin` of a Träger).
+  The app `tenant-editor` (`"admin": "tenant"`) is listed for them where the add-on is on for the
+  Träger. They build evaluations only; an evaluation they build belongs to their Träger
+  (`owner_tenant_id`) and reaches only that Träger, whatever the audience says, also after a
+  global admin changes it. They see, change, evaluate and export only their Träger's evaluations;
+  global admins see all, marked with the Träger. Agency admins (`adminLevel: "agency"`) get 403.
 - API
   - Participants: `GET /api/me`, `GET`/`PUT /api/me/{key}` (draft), `POST /api/me/{key}/submit`,
     `POST /api/me/{key}/decline` (evaluations). Keys: `a-<assignment>` for released
@@ -56,7 +63,7 @@ Two uses, agreed with delphi on 2026-12-08:
   - Counsellors (session context, `askerId` verified by the AddonService): `GET /api/case`,
     `POST /api/case/assignments`, `GET`/`DELETE /api/case/assignments/{id}`,
     `GET /api/case/preview/{questionnaire}`.
-  - Global admins: `GET`/`POST /api/admin/questionnaires`, `GET`/`PUT`/`DELETE …/{id}`,
+  - Global and Träger admins (`scope` in the list says which): `GET`/`POST /api/admin/questionnaires`, `GET`/`PUT`/`DELETE …/{id}`,
     `POST …/{id}/status` (`active`, `closed`), `GET …/{id}/results`, `GET …/{id}/export` (CSV; `?format=codes` for variables and codes).
 - Counsellors see answers only once submitted; a draft is the client's. A submitted questionnaire
   stays, an unfinished release can be withdrawn. The same questionnaire can be released again
@@ -65,10 +72,24 @@ Two uses, agreed with delphi on 2026-12-08:
   evaluation matches the person, and the menu entry appears with a "new" badge. Agency filters ask
   the host API `/context` (cached for a minute).
 - Host capabilities (calls never fail the user's action): release → audit and important
-  notification to the client; submitted → audit and notification to the counsellors; withdrawn,
-  published, closed, exported → audit. Before a new release the Träger's DPA gate is checked.
-- Export: CSV (UTF-8 BOM), one row per submitted response with role, Träger, agencies, user id and
-  release id. Two forms: with question and answer texts (semicolons, for Excel), or with variable
+  notification to the client with a button "Jetzt ausfüllen" (param `item`, the release); submitted →
+  audit and notification to the counsellors with a button "Antworten ansehen" (param `assignment`);
+  withdrawn, published, closed, exported → audit. A host without notification buttons answers 400;
+  the notification then goes out once more without them. Before a new release the Träger's DPA
+  gate is checked.
+- Client profile: the manifest asks for `context: ["client.profile"]`. On a release the add-on
+  reads the client profile of the case from the host (`/context?subject=asker`) and keeps consulting
+  type, topic, postcode and the registration codes for age and Bundesland with the release (no
+  username, no display name). They go into the export with the client's answers. Evaluations have
+  none: the host offers the profile only in a counsellor's case.
+- Location and history: the participant page (path `<key>`) and the case panel (paths
+  `answers/<release>`, `preview/<questionnaire>`) keep their view in the browser URL and history
+  when the host passes `location` and `navigateApp`; notification params open the view and become a
+  path. Without them (older hosts, `consultant.asker-profile`, ORISO-Admin) the view is kept in state.
+- Export: CSV (UTF-8 BOM), one row per submitted response with role, Träger, agencies, user id,
+  release id and, for releases, the client profile (consulting type, topic, topic id, postcode, age
+  and Bundesland codes; coded: `consulting_type`, `topic`, `topic_id`, `postcode`, `age_code`,
+  `state_code`). Two forms: with question and answer texts (semicolons, for Excel), or with variable
   names and codes (`?format=codes`): one column per single choice (option code, its free text in
   an own column), per multiple-choice option (selected / not selected code, or its free text), per
   matrix row (code of the column) and per other question; not shown or not answered gives the
@@ -89,15 +110,16 @@ Two uses, agreed with delphi on 2026-12-08:
 
 ## Open
 
-- **Registration data** (postcode, age, gender, topic, relation): stored in the core's session,
-  but `/users/addon-context` does not offer it yet. `src/audience.mjs` reads `postcode` and
-  `registration` per session from `/context` once the core adds them; the postcode filter matches
-  nobody until then.
+- **Registration data for evaluations**: the host offers the client profile only in a
+  counsellor's case, so releases carry it but evaluations do not, and the postcode filter of an
+  evaluation matches nobody yet. `src/audience.mjs` reads `postcode` per session from a client's own
+  `/context` once the core adds it. Gender and relation are not in the client profile.
 - **Push for evaluations** (e-mail or push to everyone in the audience): the host API only
   notifies the token's user, a session's client or its counsellors. Needs a host API extension.
 - **Reminders** for unfinished questionnaires: same limitation, needs a host-side trigger.
 - **Anonymisation of the export** and which metadata it may hold: delphi.
-- **Permission per admin level** for evaluations (tender): today only global admins.
+- **Agency admins** (tender: permission per admin level): global and Träger admins are done;
+  agency admins would need evaluations limited to their agencies.
 - *Einstiegsbefragung* and *Nachbefragung* from delphi: need per-option follow-up questions (one
   row per substance chosen before), the last seven days with dates and computed amounts, and
   registration data (affected person or relative, problems, gender) for their conditions; the

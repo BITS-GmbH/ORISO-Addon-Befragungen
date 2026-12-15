@@ -1,7 +1,8 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { CASE_APP, EDITOR_APP, PARTICIPATE_APP, manifest } from './manifest.mjs';
+import { CASE_APP, EDITOR_APP, PARTICIPATE_APP, TENANT_EDITOR_APP, manifest } from './manifest.mjs';
+import { profileOf } from './profile.mjs';
 import { hasRole } from './auth.mjs';
 import { KINDS } from './store.mjs';
 import { cleanAnswers, cleanDefinition, missingRequired, summarize } from './survey.mjs';
@@ -111,6 +112,20 @@ export const createApp = ({
 		claims.adminLevel != null
 			? claims.adminLevel === 'platform'
 			: hasRole(claims, 'tenant-admin') && Number(claims.tenantId) === globalTenantId;
+
+	/** Träger admins (`tenant-admin`, `single-tenant-admin`): evaluations of their own Träger only. */
+	const isTenantAdmin = (claims) => claims.adminLevel === 'tenant' && Number.isFinite(Number(claims.tenantId));
+
+	/** Whose questionnaires an admin works on: all (global admins) or one Träger's evaluations. */
+	const adminScope = (claims) =>
+		isGlobalAdmin(claims)
+			? { level: 'platform', tenantId: null }
+			: isTenantAdmin(claims)
+				? { level: 'tenant', tenantId: Number(claims.tenantId) }
+				: null;
+
+	const inScope = (scope, questionnaire) =>
+		scope.level === 'platform' || (questionnaire.kind === 'evaluation' && questionnaire.ownerTenantId === scope.tenantId);
 
 	// -------------------------------------------------------------------------------------------
 	// What a participant has to fill in
@@ -236,7 +251,10 @@ export const createApp = ({
 		};
 	};
 
-	/** What is stored with the answers: role, Träger, agencies and registration data if known. */
+	/**
+	 * What is stored with the answers: role, Träger, agencies and, for a release, the registration
+	 * data of the client profile the counsellor saw when releasing.
+	 */
 	const metadataFor = async (claims, item) => {
 		const participant = await participants.full(claims);
 		if (item.assignment) {
@@ -245,17 +263,10 @@ export const createApp = ({
 				tenantId: participant.tenantId,
 				agencyIds: item.assignment.agencyId != null ? [item.assignment.agencyId] : participant.agencyIds,
 				sessionId: item.assignment.sessionId,
-				registration: participant.registration.filter(
-					(entry) => item.assignment.sessionId == null || entry.sessionId === item.assignment.sessionId
-				)
+				profile: item.assignment.clientProfile ?? null
 			};
 		}
-		return {
-			role: participant.role,
-			tenantId: participant.tenantId,
-			agencyIds: participant.agencyIds,
-			registration: participant.registration
-		};
+		return { role: participant.role, tenantId: participant.tenantId, agencyIds: participant.agencyIds };
 	};
 
 	const responseKey = (claims, tenantId, item) => ({
@@ -328,7 +339,7 @@ export const createApp = ({
 			if (host) {
 				await Promise.all([
 					host.audit(claims, submittedAudit(title)),
-					item.assignment ? host.notify(claims, submittedNotification(title)) : Promise.resolve(true)
+					item.assignment ? host.notify(claims, submittedNotification(title, item.assignment.id)) : Promise.resolve(true)
 				]);
 			}
 			return json(res, 200, { status: 'submitted', answers: saved.answers, submittedAt: saved.submittedAt });
@@ -410,6 +421,7 @@ export const createApp = ({
 				askerId: claims.askerId,
 				sessionId: claims.sessionId ?? null,
 				agencyId: claims.agencyId ?? null,
+				clientProfile: host && claims.sessionId ? profileOf(await host.clientProfile(claims)) : null,
 				by: claims.sub,
 				at: nowIso()
 			});
@@ -417,7 +429,7 @@ export const createApp = ({
 				const title = titleOf(questionnaire);
 				await Promise.all([
 					host.audit(claims, releasedAudit(title)),
-					host.notify(claims, releaseNotification(isInformal(claims), title))
+					host.notify(claims, releaseNotification(isInformal(claims), title, assignment.id))
 				]);
 			}
 			return json(res, created ? 201 : 200, { id: assignment.id, created, ...(await caseState(tenantId, claims.askerId)) });
@@ -460,7 +472,7 @@ export const createApp = ({
 	// -------------------------------------------------------------------------------------------
 	// Global admins
 
-	const settingsFrom = (body, kind, problems) => {
+	const settingsFrom = (body, kind, problems, scope) => {
 		const { definition, problems: definitionProblems } = cleanDefinition(body.definition, shortId);
 		problems.push(...definitionProblems);
 		let audience = {};
@@ -469,6 +481,10 @@ export const createApp = ({
 		if (kind === 'evaluation') {
 			const cleaned = cleanAudience(body.audience);
 			audience = cleaned.audience;
+			if (scope?.level === 'tenant') {
+				// A Träger's evaluation reaches that Träger only, whatever the body says.
+				audience = { ...audience, tenantIds: [scope.tenantId] };
+			}
 			problems.push(...cleaned.problems);
 			startsAt = isoOrNull(body.startsAt);
 			endsAt = isoOrNull(body.endsAt);
@@ -494,11 +510,13 @@ export const createApp = ({
 		]
 	});
 
-	const admin = async (req, res, claims, path, query) => {
+	const admin = async (req, res, claims, scope, path, query) => {
 		if (path === '/api/admin/questionnaires' && req.method === 'GET') {
 			return json(res, 200, {
-				questionnaires: (await store.questionnaires()).map((questionnaire) => ({
+				scope,
+				questionnaires: (await store.questionnaires()).filter((questionnaire) => inScope(scope, questionnaire)).map((questionnaire) => ({
 					...brief(questionnaire),
+					ownerTenantId: questionnaire.ownerTenantId,
 					status: questionnaire.status,
 					running: questionnaire.kind === 'evaluation' ? isRunning(questionnaire, now()) : null,
 					startsAt: questionnaire.startsAt,
@@ -515,12 +533,21 @@ export const createApp = ({
 			if (!KINDS.includes(body.kind)) {
 				return json(res, 400, { error: 'kind must be instrument or evaluation' });
 			}
+			if (scope.level === 'tenant' && body.kind !== 'evaluation') {
+				return json(res, 403, { error: 'Fragebögen für die Beratung verwalten nur globale Admins.' });
+			}
 			const problems = [];
-			const settings = settingsFrom(body, body.kind, problems);
+			const settings = settingsFrom(body, body.kind, problems, scope);
 			if (blocking(problems).length > 0) {
 				return json(res, 422, { error: 'invalid', problems });
 			}
-			const created = await store.createQuestionnaire({ kind: body.kind, ...settings, by: claims.sub, at: nowIso() });
+			const created = await store.createQuestionnaire({
+				kind: body.kind,
+				...settings,
+				ownerTenantId: scope.tenantId,
+				by: claims.sub,
+				at: nowIso()
+			});
 			return json(res, 201, await detail(created));
 		}
 		const match = /^\/api\/admin\/questionnaires\/([A-Za-z0-9]+)(\/status|\/results|\/export)?$/.exec(path);
@@ -528,7 +555,7 @@ export const createApp = ({
 			return json(res, 404, { error: 'not found' });
 		}
 		const questionnaire = await store.questionnaire(match[1]);
-		if (!questionnaire) {
+		if (!questionnaire || !inScope(scope, questionnaire)) {
 			return json(res, 404, { error: 'not found' });
 		}
 		const action = match[2];
@@ -538,7 +565,9 @@ export const createApp = ({
 		if (!action && req.method === 'PUT') {
 			const body = await readJson(req);
 			const problems = [];
-			const settings = settingsFrom(body, questionnaire.kind, problems);
+			// A Träger's evaluation stays within its Träger, also when a global admin edits it.
+			const owner = questionnaire.ownerTenantId == null ? scope : { level: 'tenant', tenantId: questionnaire.ownerTenantId };
+			const settings = settingsFrom(body, questionnaire.kind, problems, owner);
 			if (blocking(problems).length > 0 || (questionnaire.status !== 'draft' && problems.length > 0)) {
 				return json(res, 422, { error: 'invalid', problems });
 			}
@@ -615,6 +644,7 @@ export const createApp = ({
 				? { visible: true }
 				: { visible: false };
 		apps[EDITOR_APP] = { visible: isGlobalAdmin(claims) };
+		apps[TENANT_EDITOR_APP] = { visible: !isGlobalAdmin(claims) && isTenantAdmin(claims) };
 		return apps;
 	};
 
@@ -668,9 +698,10 @@ export const createApp = ({
 				return json(res, 200, { apps: await visibilityOf(claims, tenantId) });
 			}
 			if (path.startsWith('/api/admin/')) {
-				return isGlobalAdmin(claims)
-					? await admin(req, res, claims, path, url.searchParams)
-					: json(res, 403, { error: 'only global admins' });
+				const scope = adminScope(claims);
+				return scope
+					? await admin(req, res, claims, scope, path, url.searchParams)
+					: json(res, 403, { error: 'only global and Träger admins' });
 			}
 			if (path.startsWith('/api/case') && hasRole(claims, 'consultant')) {
 				return await counsellor(req, res, claims, tenantId, path);

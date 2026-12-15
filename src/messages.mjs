@@ -2,8 +2,11 @@ import { CASE_APP, PARTICIPATE_APP } from './manifest.mjs';
 
 export const isInformal = (claims) => claims.informal === true || claims.formalLanguage === false;
 
-/** Title is shown in notifications only when the counsellor released it, never answers. */
-export const releaseNotification = (informal, title) => ({
+/**
+ * Title is shown in notifications only when the counsellor released it, never answers. The button
+ * opens the questionnaire; its param is the release id, no personal data.
+ */
+export const releaseNotification = (informal, title, assignmentId) => ({
 	recipient: 'asker',
 	appId: PARTICIPATE_APP,
 	important: true,
@@ -14,10 +17,17 @@ export const releaseNotification = (informal, title) => ({
 			: `Ihre Beratung bittet Sie, den Fragebogen „${title}“ auszufüllen.`,
 		en: `Your counsellor asks you to fill in the questionnaire “${title}”.`
 	},
-	target: { slot: 'asker.navigation' }
+	target: { slot: 'asker.navigation' },
+	actions: [
+		{
+			label: { de: 'Jetzt ausfüllen', en: 'Fill in now' },
+			target: { appId: PARTICIPATE_APP, slot: 'asker.navigation', params: { item: `a-${assignmentId}` } }
+		}
+	]
 });
 
-export const submittedNotification = (title) => ({
+/** The button opens the answers in the case; its param is the release id. */
+export const submittedNotification = (title, assignmentId) => ({
 	recipient: 'counsellors',
 	appId: CASE_APP,
 	important: false,
@@ -26,7 +36,13 @@ export const submittedNotification = (title) => ({
 		de: `Eine ratsuchende Person hat den Fragebogen „${title}“ ausgefüllt.`,
 		en: `A client completed the questionnaire “${title}”.`
 	},
-	target: { slot: 'consultant.session' }
+	target: { slot: 'consultant.session' },
+	actions: [
+		{
+			label: { de: 'Antworten ansehen', en: 'View answers' },
+			target: { appId: CASE_APP, slot: 'consultant.session', params: { assignment: assignmentId } }
+		}
+	]
 });
 
 const audit = (action, appId, subject, de, en) => ({ action, appId, subject, summary: { de, en } });

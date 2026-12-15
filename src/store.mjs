@@ -28,6 +28,7 @@ const toQuestionnaire = (row) =>
 		revision: row.revision,
 		definition: parse(row.definition, null),
 		audience: parse(row.audience, {}),
+		ownerTenantId: row.owner_tenant_id ?? null,
 		startsAt: iso(row.starts_at),
 		endsAt: iso(row.ends_at),
 		createdBy: row.created_by,
@@ -57,6 +58,7 @@ const toAssignment = (row) =>
 		releasedAt: iso(row.released_at),
 		openedAt: iso(row.opened_at),
 		revokedAt: iso(row.revoked_at),
+		clientProfile: parse(row.client_profile, null),
 		...(row.response_status !== undefined
 			? {
 					response: row.response_id
@@ -126,12 +128,21 @@ export const createStore = (pool) => {
 	const questionnaire = async (id) => toQuestionnaire(await one(`${QUESTIONNAIRE} WHERE q.id = ?`, [id]));
 
 	return {
-		async createQuestionnaire({ kind, definition, audience = {}, startsAt = null, endsAt = null, by, at: when = new Date().toISOString() }) {
+		async createQuestionnaire({
+			kind,
+			definition,
+			audience = {},
+			startsAt = null,
+			endsAt = null,
+			ownerTenantId = null,
+			by,
+			at: when = new Date().toISOString()
+		}) {
 			const id = newId();
 			await transaction(async (db) => {
 				await db.query(
-					'INSERT INTO questionnaires (id, kind, status, revision, audience, starts_at, ends_at, created_by, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)',
-					[id, kind, 'draft', JSON.stringify(audience), at(startsAt), at(endsAt), by, at(when), at(when)]
+					'INSERT INTO questionnaires (id, kind, status, revision, audience, starts_at, ends_at, owner_tenant_id, created_by, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)',
+					[id, kind, 'draft', JSON.stringify(audience), at(startsAt), at(endsAt), ownerTenantId, by, at(when), at(when)]
 				);
 				await db.query('INSERT INTO revisions (questionnaire_id, revision, definition, created_at) VALUES (?, 1, ?, ?)', [
 					id,
@@ -244,8 +255,20 @@ export const createStore = (pool) => {
 			return rows.map((row) => ({ revision: row.revision, definition: parse(row.definition, null) }));
 		},
 
-		/** Releases a questionnaire to a client unless an unfinished release exists; returns it and whether it is new. */
-		async release({ questionnaireId, tenantId, askerId, sessionId = null, agencyId = null, by, at: when = new Date().toISOString() }) {
+		/**
+		 * Releases a questionnaire to a client unless an unfinished release exists; returns it and
+		 * whether it is new. `clientProfile` is the registration data the counsellor saw.
+		 */
+		async release({
+			questionnaireId,
+			tenantId,
+			askerId,
+			sessionId = null,
+			agencyId = null,
+			clientProfile = null,
+			by,
+			at: when = new Date().toISOString()
+		}) {
 			return transaction(async (db) => {
 				const [open] = await db.query(
 					`SELECT a.* FROM assignments a LEFT JOIN responses s ON s.assignment_id = a.id
@@ -259,8 +282,8 @@ export const createStore = (pool) => {
 				}
 				const id = newId();
 				await db.query(
-					'INSERT INTO assignments (id, questionnaire_id, tenant_id, asker_id, session_id, agency_id, released_by, released_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-					[id, questionnaireId, tenantId, askerId, sessionId, agencyId, by, at(when)]
+					'INSERT INTO assignments (id, questionnaire_id, tenant_id, asker_id, session_id, agency_id, client_profile, released_by, released_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+					[id, questionnaireId, tenantId, askerId, sessionId, agencyId, clientProfile ? JSON.stringify(clientProfile) : null, by, at(when)]
 				);
 				const [row] = await db.query('SELECT * FROM assignments WHERE id = ?', [id]);
 				return { assignment: toAssignment(row), created: true };

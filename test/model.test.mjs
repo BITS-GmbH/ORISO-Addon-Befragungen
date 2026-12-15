@@ -153,7 +153,7 @@ describe('coded export', () => {
 			userId: 'u1',
 			assignmentId: 'a1',
 			submittedAt: '2026-12-10T10:00:00.000Z',
-			metadata: { agencyIds: [4, 5] },
+			metadata: { agencyIds: [4, 5], profile: { consultingType: 0, topic: { id: 7, name: 'Alkohol' }, postcode: '80331', age: '3', state: null } },
 			answers: { help: ['friends', 'other'], 'help.other': '=Hausarzt', scale: { r1: 'never', r2: 'often' }, days: 0, why: 'weil', kind: 'b', 'kind.b': 'Nachbar' }
 		},
 		{ id: 'r2', revision: 1, role: 'asker', tenantId: 1, userId: 'u2', submittedAt: '2026-12-10T11:00:00.000Z', answers: { help: ['none'], days: 4, mood: 70 } }
@@ -164,7 +164,8 @@ describe('coded export', () => {
 		const csv = toCodedCsv({ questionnaire: { id: 'q1', definition: cleaned }, revisions: [{ revision: 1, definition: cleaned }], responses });
 		assert.ok(csv.startsWith('﻿'));
 		const [header, first, second] = csv.slice(1).trim().split('\r\n').map((line) => line.split(',').map((cell) => cell.replace(/^"|"$/g, '')));
-		assert.deepEqual(header.slice(9), ['help_none', 'help_friends', 'help_txt', 'pgsi1', 'pgsi2', 'tage', 'warum', 'bezskala', 'art', 'art_2_txt']);
+		assert.deepEqual(header.slice(9, 15), ['consulting_type', 'topic', 'topic_id', 'postcode', 'age_code', 'state_code']);
+		assert.deepEqual(header.slice(15), ['help_none', 'help_friends', 'help_txt', 'pgsi1', 'pgsi2', 'tage', 'warum', 'bezskala', 'art', 'art_2_txt']);
 		const row = (line) => Object.fromEntries(header.map((name, index) => [name, line[index]]));
 		assert.deepEqual(
 			{ ...row(first) },
@@ -172,6 +173,9 @@ describe('coded export', () => {
 				...row(first),
 				response_id: 'r1',
 				agency_ids: '4 5',
+				topic: 'Alkohol',
+				postcode: '80331',
+				state_code: '',
 				help_none: '1',
 				help_friends: '2',
 				help_txt: "'=Hausarzt",

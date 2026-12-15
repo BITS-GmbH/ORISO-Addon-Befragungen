@@ -7,6 +7,7 @@ export const createHost = ({ url, fetchImpl = fetch, timeoutMs = 2000 }) => {
 			signal: AbortSignal.timeout(timeoutMs)
 		});
 
+	/** The status of the answer, or 0 when the host could not be reached. */
 	const post = async (path, claims, body) => {
 		try {
 			const response = await request(path, claims, {
@@ -17,11 +18,26 @@ export const createHost = ({ url, fetchImpl = fetch, timeoutMs = 2000 }) => {
 			if (!response.ok) {
 				console.warn(`host ${path} answered ${response.status}`);
 			}
-			return response.ok;
+			return response.status;
 		} catch (error) {
 			console.warn(`host ${path} failed: ${error.message}`);
-			return false;
+			return 0;
 		}
+	};
+
+	const ok = (status) => status >= 200 && status < 300;
+
+	/**
+	 * Sends a notification. A host before notification actions refuses `actions` with 400; the
+	 * notification then goes out again without them, with the app's default button.
+	 */
+	const notify = async (claims, notification) => {
+		const status = await post('/notifications', claims, notification);
+		if (status === 400 && notification.actions) {
+			const { actions, ...plain } = notification;
+			return ok(await post('/notifications', claims, plain));
+		}
+		return ok(status);
 	};
 
 	const getJson = async (path, claims) => {
@@ -38,7 +54,15 @@ export const createHost = ({ url, fetchImpl = fetch, timeoutMs = 2000 }) => {
 		gates: (claims) => getJson('/gates', claims),
 		/** Sessions, agencies and counsellors of the token's user (ADR-034 section 6); null if unknown. */
 		context: (claims) => getJson('/context', claims),
-		notify: (claims, notification) => post('/notifications', claims, notification),
-		audit: (claims, entry) => post('/audit', claims, entry)
+		/**
+		 * The registration data of the client in a counsellor's case (manifest `context:
+		 * ["client.profile"]`); null outside a case or when the host does not offer it.
+		 */
+		clientProfile: async (claims) => {
+			const context = await getJson('/context?subject=asker', claims);
+			return context?.clientProfile && typeof context.clientProfile === 'object' ? context.clientProfile : null;
+		},
+		notify,
+		audit: async (claims, entry) => ok(await post('/audit', claims, entry))
 	};
 };

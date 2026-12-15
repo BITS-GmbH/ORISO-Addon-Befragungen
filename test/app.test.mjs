@@ -38,7 +38,20 @@ const service = token({ sub: 'addonservice', roles: ['addon-service'] });
 let clock = Date.parse('2026-12-08T10:00:00Z');
 let gates = { dpa: { newCounsellingAllowed: true } };
 let contexts = {};
+// What the host's context offers as the client profile in a counsellor's case (subject=asker).
+let clientProfile = {
+	sessionId: 9,
+	username: 'ratsuchend-9',
+	displayName: null,
+	consultingType: 0,
+	topic: { id: 7, name: 'Alkohol' },
+	postcode: '80331',
+	age: '3',
+	state: null
+};
 let hostCalls = [];
+// An older host refuses notifications with action buttons.
+let refuseActions = false;
 let server;
 let hostServer;
 let base;
@@ -53,6 +66,10 @@ const startHost = () =>
 			res.writeHead(200, { 'Content-Type': 'application/json' });
 			return res.end(JSON.stringify(gates));
 		}
+		if (req.url === '/addons/host/context?subject=asker') {
+			res.writeHead(200, { 'Content-Type': 'application/json' });
+			return res.end(JSON.stringify(clientProfile ? { sessions: [], clientProfile } : { sessions: [] }));
+		}
 		if (req.url === '/addons/host/context') {
 			const context = contexts[subOf(req.headers.authorization)];
 			res.writeHead(context ? 200 : 404, { 'Content-Type': 'application/json' });
@@ -62,7 +79,12 @@ const startHost = () =>
 		for await (const chunk of req) {
 			chunks.push(chunk);
 		}
-		hostCalls.push({ path: req.url, sub: subOf(req.headers.authorization), body: JSON.parse(Buffer.concat(chunks).toString('utf8')) });
+		const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+		hostCalls.push({ path: req.url, sub: subOf(req.headers.authorization), body });
+		if (refuseActions && body.actions) {
+			res.writeHead(400, { 'Content-Type': 'application/json' });
+			return res.end('{"error":"unknown field actions"}');
+		}
 		res.writeHead(req.url.endsWith('/audit') ? 201 : 202, { 'Content-Type': 'application/json' });
 		res.end('{}');
 	});
@@ -150,7 +172,16 @@ describe('public files', () => {
 			[
 				['participate', ['asker.navigation', 'consultant.navigation']],
 				['case', ['consultant.session', 'consultant.asker-profile']],
-				['editor', ['admin.navigation', 'admin.page']]
+				['editor', ['admin.navigation', 'admin.page']],
+				['tenant-editor', ['admin.navigation', 'admin.page']]
+			]
+		);
+		assert.deepEqual(manifest.context, ['client.profile']);
+		assert.deepEqual(
+			manifest.apps.filter((app) => app.admin).map((app) => [app.id, app.admin]),
+			[
+				['editor', 'platform'],
+				['tenant-editor', 'tenant']
 			]
 		);
 		assert.match((await call('/ui/entry.js')).body, /export async function mount/);
@@ -173,7 +204,7 @@ describe('public files', () => {
 });
 
 describe('administration', () => {
-	it('is for global admins only', async () => {
+	it('is for global and Träger admins only', async () => {
 		assert.equal((await call('/api/admin/questionnaires', { auth: tenantAdmin })).status, 403);
 		assert.equal((await call('/api/admin/questionnaires', { auth: askerToken('a') })).status, 403);
 		assert.equal((await call('/api/admin/questionnaires', { auth: globalAdmin })).status, 200);
@@ -183,8 +214,14 @@ describe('administration', () => {
 	});
 
 	it('follows the admin level of the AddonService when it sends one', async () => {
-		assert.equal((await call('/api/admin/questionnaires', { auth: platformAdmin })).status, 200);
-		assert.equal((await call('/api/admin/questionnaires', { auth: levelTenantAdmin })).status, 403);
+		assert.deepEqual((await call('/api/admin/questionnaires', { auth: platformAdmin })).body.scope, { level: 'platform', tenantId: null });
+		assert.deepEqual((await call('/api/admin/questionnaires', { auth: levelTenantAdmin })).body.scope, { level: 'tenant', tenantId: 0 });
+		const agencyAdmin = token({ sub: 'admin-4', roles: ['agency-admin'], tenantId: 1, adminLevel: 'agency' });
+		assert.equal((await call('/api/admin/questionnaires', { auth: agencyAdmin })).status, 403);
+		const apps = (await call('/visibility', { auth: levelTenantAdmin })).body.apps;
+		assert.deepEqual([apps.editor, apps['tenant-editor']], [{ visible: false }, { visible: true }]);
+		const platformApps = (await call('/visibility', { auth: platformAdmin })).body.apps;
+		assert.deepEqual([platformApps.editor, platformApps['tenant-editor']], [{ visible: true }, { visible: false }]);
 	});
 
 	it('saves incomplete drafts but publishes only complete questionnaires', async () => {
@@ -251,7 +288,13 @@ describe('questionnaires in counselling', () => {
 		assert.equal(released.status, 201);
 		assignmentId = released.body.id;
 		const calls = takeHostCalls();
-		assert.ok(calls.some((c) => c.path.endsWith('/notifications') && c.body.recipient === 'asker'));
+		const notification = calls.find((c) => c.path.endsWith('/notifications') && c.body.recipient === 'asker');
+		assert.deepEqual(notification.body.actions, [
+			{
+				label: { de: 'Jetzt ausfüllen', en: 'Fill in now' },
+				target: { appId: 'participate', slot: 'asker.navigation', params: { item: `a-${assignmentId}` } }
+			}
+		]);
 		assert.ok(calls.some((c) => c.path.endsWith('/audit') && c.body.action === 'questionnaire.released'));
 
 		const again = await call('/api/case/assignments', { auth: counsellor, method: 'POST', body: { questionnaireId: instrument.id } });
@@ -300,7 +343,12 @@ describe('questionnaires in counselling', () => {
 			body: { answers: { substance: 'gam', games: ['sport'] } }
 		});
 		assert.equal(submitted.status, 200);
-		assert.ok(takeHostCalls().some((c) => c.path.endsWith('/notifications') && c.body.recipient === 'counsellors'));
+		const toCounsellors = takeHostCalls().find((c) => c.path.endsWith('/notifications') && c.body.recipient === 'counsellors');
+		assert.deepEqual(toCounsellors.body.actions[0].target, {
+			appId: 'case',
+			slot: 'consultant.session',
+			params: { assignment: assignmentId }
+		});
 		assert.equal((await call(`/api/me/${key}`, { auth: asker, method: 'PUT', body: { answers: {} } })).status, 409);
 	});
 
@@ -352,7 +400,11 @@ describe('questionnaires in counselling', () => {
 		const lines = csv.body.replace(/^﻿/, '').trim().split('\r\n');
 		assert.equal(lines.length, 2);
 		assert.match(lines[0], /"Neue Frage\?";"Getränke pro Woche"/);
+		assert.match(lines[0], /"Freigabe-ID";"Beratungstyp";"Thema";"Themen-ID";"PLZ";"Alter \(Code\)";"Bundesland \(Code\)"/);
 		assert.match(lines[1], /"Ratsuchende";"1";"3";"asker-1"/);
+		// The registration data of the client profile at the release, without the username.
+		assert.match(lines[1], /;"0";"Alkohol";"7";"80331";"3";"";/);
+		assert.doesNotMatch(csv.body, /ratsuchend-9/);
 		assert.match(lines[1], /"Glücksspiel"/);
 		assert.match(lines[1], /"Sportwetten"/);
 		assert.ok(takeHostCalls().some((c) => c.body.action === 'survey.exported'));
@@ -362,6 +414,8 @@ describe('questionnaires in counselling', () => {
 		assert.match(coded.headers.get('content-disposition'), /filename="befragung-[A-Za-z0-9]+-codes-/);
 		const codedLines = coded.body.replace(/^\uFEFF/, '').trim().split('\r\n');
 		assert.match(codedLines[0], /^"response_id";"questionnaire";"version"/);
+		assert.match(codedLines[0], /"assignment_id";"consulting_type";"topic";"topic_id";"postcode";"age_code";"state_code"/);
+		assert.match(codedLines[1], /;"80331";"3";"";/);
 		assert.equal(codedLines.length, 2);
 		assert.equal((await call(`/api/admin/questionnaires/${instrument.id}`, { auth: globalAdmin, method: 'DELETE' })).status, 409);
 	});
@@ -420,6 +474,86 @@ describe('evaluations', () => {
 		assert.equal(own.status, 200);
 		assert.equal(own.body.editable, false);
 		clock = Date.parse('2026-12-08T10:00:00Z');
+	});
+});
+
+describe('evaluations of a Träger', () => {
+	const traegerAdmin = token({ sub: 'admin-5', roles: ['tenant-admin'], tenantId: 1, adminLevel: 'tenant' });
+	const otherTraegerAdmin = token({ sub: 'admin-6', roles: ['single-tenant-admin'], tenantId: 2, adminLevel: 'tenant' });
+	let own;
+
+	it('are built by Träger admins for their own Träger only', async () => {
+		const instrument = await call('/api/admin/questionnaires', {
+			auth: traegerAdmin,
+			method: 'POST',
+			body: { kind: 'instrument', definition: sample() }
+		});
+		assert.equal(instrument.status, 403);
+		const created = await call('/api/admin/questionnaires', {
+			auth: traegerAdmin,
+			method: 'POST',
+			body: { kind: 'evaluation', definition: sample(), audience: { roles: ['asker'], tenantIds: [2, 3] } }
+		});
+		assert.equal(created.status, 201);
+		assert.deepEqual(created.body.audience.tenantIds, [1]);
+		assert.equal(created.body.ownerTenantId, 1);
+		own = created.body;
+		const changed = await call(`/api/admin/questionnaires/${own.id}`, {
+			auth: traegerAdmin,
+			method: 'PUT',
+			body: { definition: sample(), audience: { roles: ['asker'], tenantIds: [] } }
+		});
+		assert.deepEqual(changed.body.audience.tenantIds, [1]);
+		const published = await call(`/api/admin/questionnaires/${own.id}/status`, { auth: traegerAdmin, method: 'POST', body: { status: 'active' } });
+		assert.equal(published.status, 200);
+	});
+
+	it('reach the clients of that Träger', async () => {
+		assert.ok((await call('/api/me', { auth: askerToken('asker-t1', 1) })).body.items.some((item) => item.key === `e-${own.id}`));
+		assert.ok(!(await call('/api/me', { auth: askerToken('asker-t2', 2) })).body.items.some((item) => item.key === `e-${own.id}`));
+	});
+
+	it('stay hidden from other Träger, not from global admins', async () => {
+		const others = (await call('/api/admin/questionnaires', { auth: otherTraegerAdmin })).body.questionnaires;
+		assert.ok(!others.some((item) => item.id === own.id));
+		assert.equal((await call(`/api/admin/questionnaires/${own.id}/results`, { auth: otherTraegerAdmin })).status, 404);
+		assert.equal((await call(`/api/admin/questionnaires/${own.id}/export`, { auth: otherTraegerAdmin })).status, 404);
+		const mine = (await call('/api/admin/questionnaires', { auth: traegerAdmin })).body.questionnaires;
+		assert.deepEqual(mine.map((item) => item.id), [own.id]);
+		const all = (await call('/api/admin/questionnaires', { auth: globalAdmin })).body.questionnaires;
+		assert.equal(all.find((item) => item.id === own.id).ownerTenantId, 1);
+		// A global admin's change keeps the evaluation within its Träger.
+		const edited = await call(`/api/admin/questionnaires/${own.id}`, {
+			auth: globalAdmin,
+			method: 'PUT',
+			body: { definition: sample(), audience: { roles: ['asker'], tenantIds: [] } }
+		});
+		assert.deepEqual(edited.body.audience.tenantIds, [1]);
+		assert.equal((await call(`/api/admin/questionnaires/${own.id}/export`, { auth: traegerAdmin })).status, 200);
+		await call(`/api/admin/questionnaires/${own.id}/status`, { auth: traegerAdmin, method: 'POST', body: { status: 'closed' } });
+	});
+});
+
+describe('older hosts', () => {
+	it('get notifications without buttons and no client profile', async () => {
+		const instrument = await createPublished('instrument');
+		refuseActions = true;
+		const saved = clientProfile;
+		clientProfile = null;
+		try {
+			const released = await call('/api/case/assignments', {
+				auth: counsellorFor('asker-old'),
+				method: 'POST',
+				body: { questionnaireId: instrument.id }
+			});
+			assert.equal(released.status, 201);
+			const sent = takeHostCalls().filter((c) => c.path.endsWith('/notifications'));
+			assert.deepEqual(sent.map((c) => Boolean(c.body.actions)), [true, false]);
+		} finally {
+			refuseActions = false;
+			clientProfile = saved;
+		}
+		await call(`/api/admin/questionnaires/${instrument.id}/status`, { auth: globalAdmin, method: 'POST', body: { status: 'closed' } });
 	});
 });
 

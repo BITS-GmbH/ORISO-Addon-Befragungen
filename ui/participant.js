@@ -11,11 +11,15 @@ import {
 	icon,
 	requestJson,
 	tell,
+	idSegment,
 	tx,
+	useAppPath,
 	useCallback,
-	useJson,
-	useState
+	useJson
 } from './common.js';
+
+/** An item key (`a-<release>` or `e-<evaluation>`); null for anything else. */
+const itemKey = (value) => (idSegment(value) && /^[ae]-[A-Za-z0-9]+$/.test(value) ? value : null);
 
 function ItemList({ items, informal, onOpen }) {
 	const pending = items.filter((item) => item.status !== 'submitted' && item.status !== 'declined');
@@ -127,16 +131,8 @@ function Item({ api, itemKey, informal, notify, onClose }) {
 	});
 }
 
-export function ParticipantView({ api, informal, notify }) {
-	const [list, reload] = useJson(api, '/me');
-	const [open, setOpen] = useState(null);
-	const close = () => {
-		setOpen(null);
-		reload();
-	};
-	if (open) {
-		return h(Item, { api, itemKey: open, informal, notify, onClose: close });
-	}
+function Overview({ api, informal, onOpen }) {
+	const [list] = useJson(api, '/me');
 	return h(
 		'div',
 		{ className: 'bf-stack' },
@@ -145,6 +141,20 @@ export function ParticipantView({ api, informal, notify }) {
 			'Hier finden Sie Fragebögen Ihrer Beratung und Befragungen zur Verbesserung des Angebots.',
 			'Hier findest du Fragebögen deiner Beratung und Befragungen zur Verbesserung des Angebots.'
 		))),
-		list.loading ? h(Loading) : list.error ? h(Notice, { kind: 'error' }, 'Die Befragungen konnten nicht geladen werden.') : h(ItemList, { items: list.data.items, informal, onOpen: (item) => setOpen(item.key) })
+		list.loading ? h(Loading) : list.error ? h(Notice, { kind: 'error' }, 'Die Befragungen konnten nicht geladen werden.') : h(ItemList, { items: list.data.items, informal, onOpen: (item) => onOpen(item.key) })
 	);
+}
+
+/**
+ * The list, or one questionnaire at the path `<item key>`: back and forward move between them, and
+ * the button of a release notification (param `item`) opens it directly.
+ */
+export function ParticipantView(props) {
+	const { api, informal, notify } = props;
+	const [path, go] = useAppPath(props, (params) => itemKey(params.item));
+	const open = itemKey(path);
+	if (open) {
+		return h(Item, { key: open, api, itemKey: open, informal, notify, onClose: () => go('') });
+	}
+	return h(Overview, { api, informal, onOpen: (key) => go(key) });
 }

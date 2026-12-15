@@ -4,6 +4,7 @@
 
 import { QUESTION_TYPES, formatAnswer, isAnswerable, otherKey, questionsOf, visibility } from './survey.mjs';
 import { ROLES } from './audience.mjs';
+import { PROFILE_COLUMNS } from './profile.mjs';
 
 const FORMULA = /^[=+\-@\t\r]/;
 
@@ -46,7 +47,7 @@ export const toCsv = ({ questionnaire, revisions, responses }) => {
 		'Beratungsstellen-IDs',
 		'Nutzer-ID',
 		'Freigabe-ID',
-		'Registrierungsdaten',
+		...PROFILE_COLUMNS.map((column) => column.label),
 		...columns.map((column) => column.label)
 	];
 	const rows = responses.map((response) => {
@@ -62,7 +63,7 @@ export const toCsv = ({ questionnaire, revisions, responses }) => {
 			(meta.agencyIds ?? []).join(', '),
 			response.userId,
 			response.assignmentId ?? '',
-			meta.registration?.length ? JSON.stringify(meta.registration) : '',
+			...PROFILE_COLUMNS.map((column) => column.value(meta.profile)),
 			...columns.map((column) => {
 				const question = questions.get(column.id);
 				if (!question) {
@@ -172,7 +173,18 @@ const codedColumns = (revisions) => {
 	return names;
 };
 
-export const META_COLUMNS = ['response_id', 'questionnaire', 'version', 'submitted_at', 'role', 'tenant_id', 'agency_ids', 'user_id', 'assignment_id'];
+export const META_COLUMNS = [
+	'response_id',
+	'questionnaire',
+	'version',
+	'submitted_at',
+	'role',
+	'tenant_id',
+	'agency_ids',
+	'user_id',
+	'assignment_id',
+	...PROFILE_COLUMNS.map((column) => column.name)
+];
 
 /** The coded export: variable names as header, answer codes, missing codes from the definition. */
 export const toCodedCsv = ({ questionnaire, revisions, responses }) => {
@@ -205,6 +217,7 @@ export const toCodedCsv = ({ questionnaire, revisions, responses }) => {
 			(response.metadata?.agencyIds ?? []).join(' '),
 			response.userId,
 			response.assignmentId ?? '',
+			...PROFILE_COLUMNS.map((column) => column.value(response.metadata?.profile)),
 			...names.map((name) => {
 				const column = columns.get(name);
 				if (!column) {

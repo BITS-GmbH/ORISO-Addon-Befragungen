@@ -1,7 +1,13 @@
 // Counsellors in a case (consultant.session, consultant.asker-profile): release one of the
 // questionnaires the global admins provide, follow its state, read the submitted answers.
 import { AnswerList, Runner } from './runner.js';
-import { Button, Loading, Notice, StatusChip, formatDate, h, requestJson, tell, useJson, useState } from './common.js';
+import { Button, Loading, Notice, StatusChip, formatDate, h, idSegment, requestJson, tell, useAppPath, useJson, useState } from './common.js';
+
+/** The view at a path: '' (overview), `answers/<release>` or `preview/<questionnaire>`. */
+const viewOf = (path) => {
+	const [type, id, ...rest] = path.split('/');
+	return (type === 'answers' || type === 'preview') && idSegment(id) && rest.length === 0 ? { type, id } : null;
+};
 
 function Answers({ api, id, onClose }) {
 	const [state] = useJson(api, `/case/assignments/${id}`);
@@ -49,9 +55,16 @@ function Preview({ api, id, onClose }) {
 	);
 }
 
-export function CaseView({ api, notify, slot }) {
+/**
+ * In the side panel of a case the view is a path (back and forward work); the button of a
+ * "questionnaire completed" notification (param `assignment`) opens the answers.
+ */
+export function CaseView(props) {
+	const { api, notify, slot } = props;
+	const [path, go] = useAppPath(props, (params) => (idSegment(params.assignment) ? `answers/${params.assignment}` : null));
+	const view = viewOf(path);
+	const setView = (next) => go(next ? `${next.type}/${next.id}` : '');
 	const [state, reload, setState] = useJson(api, '/case');
-	const [view, setView] = useState(null);
 	const [busy, setBusy] = useState(null);
 	const compact = slot === 'consultant.asker-profile';
 

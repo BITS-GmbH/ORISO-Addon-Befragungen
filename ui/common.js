@@ -87,6 +87,28 @@ export const useJson = (api, path) => {
 	return [state, reload, setState];
 };
 
+/**
+ * The app's inner view as a path (contract location and history): from the host's `location`
+ * when it passes one, else kept in state, so the same code runs on older hosts. Notification
+ * params become a path once (`fromParams`), so a reload keeps the view. `go('')` is the main page.
+ */
+export const useAppPath = ({ location, navigateApp, params }, fromParams) => {
+	const routed = Boolean(location && typeof navigateApp === 'function');
+	const [own, setOwn] = useState(() => (routed ? '' : (fromParams(params ?? {}) ?? '')));
+	const pending = routed && location.path === '' ? fromParams(location.params ?? {}) : null;
+	useEffect(() => {
+		if (pending) {
+			navigateApp(pending, { replace: true });
+		}
+	}, [pending, navigateApp]);
+	const path = routed ? location.path || pending || '' : own;
+	const go = useCallback((to, options) => (routed ? navigateApp(to, options) : setOwn(to)), [routed, navigateApp]);
+	return [path, go];
+};
+
+/** A path segment holding an id; null when it is not one (the path is untrusted input). */
+export const idSegment = (value) => (typeof value === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(value) ? value : null);
+
 export function Button({ kind = 'filled', iconName, children, className, ...rest }) {
 	return h(
 		'button',

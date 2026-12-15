@@ -1,5 +1,6 @@
-// Administration in ORISO-Admin (admin.page), for global admins: questionnaires counsellors can
-// release, evaluations for groups of users, results and CSV export.
+// Administration in ORISO-Admin (admin.page, admin.navigation). Global admins: questionnaires
+// counsellors can release, evaluations for groups of users, results and CSV export. Träger admins:
+// evaluations for their own Träger, with results and export; the server decides who sees what.
 import { LIMITS, MISSING_KINDS, OPERATORS, QUESTION_TYPES, canBeCondition, conditionsOf, emptyDefinition, questionsOf } from './survey.mjs';
 import { Runner } from './runner.js';
 import {
@@ -79,13 +80,16 @@ const download = async (api, path, fallbackName) => {
 
 function Overview({ api, notify, onEdit, onCreate, onResults }) {
 	const [state] = useJson(api, '/admin/questionnaires');
-	const [kind, setKind] = useState('instrument');
+	const [chosenKind, setKind] = useState('instrument');
 	if (state.loading) {
 		return h(Loading);
 	}
 	if (!state.data) {
-		return h(Notice, { kind: 'error' }, state.error === 'HTTP 403' ? 'Die Befragungen verwalten nur globale Admins.' : 'Die Befragungen konnten nicht geladen werden.');
+		return h(Notice, { kind: 'error' }, state.error === 'HTTP 403' ? 'Die Befragungen verwalten globale Admins und Träger-Admins.' : 'Die Befragungen konnten nicht geladen werden.');
 	}
+	// Träger admins build evaluations for their Träger only.
+	const traeger = state.data.scope?.level === 'tenant';
+	const kind = traeger ? 'evaluation' : chosenKind;
 	const items = state.data.questionnaires.filter((item) => item.kind === kind);
 	return h(
 		'div',
@@ -93,18 +97,22 @@ function Overview({ api, notify, onEdit, onCreate, onResults }) {
 		h(
 			'div',
 			{ className: 'bf-row bf-row--between' },
-			h('div', null, h('h2', { className: 'bf-title' }, 'Befragungen'), h('p', { className: 'bf-muted' }, kind === 'instrument'
-				? 'Fragebögen, die Beratende ihren Ratsuchenden freigeben können.'
-				: 'Befragungen in einem Zeitraum an Ratsuchende und/oder Beratende.')),
+			h('div', null, h('h2', { className: 'bf-title' }, traeger ? 'Befragungen des Trägers' : 'Befragungen'), h('p', { className: 'bf-muted' }, traeger
+				? 'Evaluationen in einem Zeitraum an Ratsuchende und/oder Beratende Ihres Trägers.'
+				: kind === 'instrument'
+					? 'Fragebögen, die Beratende ihren Ratsuchenden freigeben können.'
+					: 'Befragungen in einem Zeitraum an Ratsuchende und/oder Beratende.')),
 			h(Button, { iconName: 'add', onClick: () => onCreate(kind) }, kind === 'instrument' ? 'Neuer Fragebogen' : 'Neue Evaluation')
 		),
-		h(
-			'div',
-			{ className: 'bf-tabs', role: 'tablist' },
-			Object.entries(KIND_LABEL).map(([key, label]) =>
-				h('button', { key, type: 'button', role: 'tab', className: 'bf-tab', 'aria-selected': kind === key, onClick: () => setKind(key) }, label)
-			)
-		),
+		traeger
+			? null
+			: h(
+					'div',
+					{ className: 'bf-tabs', role: 'tablist' },
+					Object.entries(KIND_LABEL).map(([key, label]) =>
+						h('button', { key, type: 'button', role: 'tab', className: 'bf-tab', 'aria-selected': kind === key, onClick: () => setKind(key) }, label)
+					)
+				),
 		items.length === 0
 			? h(Notice, null, kind === 'instrument' ? 'Noch keine Fragebögen.' : 'Noch keine Evaluationen.')
 			: h(
@@ -132,7 +140,13 @@ function Overview({ api, notify, onEdit, onCreate, onResults }) {
 							return h(
 								'tr',
 								{ key: item.id },
-								h('td', null, h('div', { className: 'bf-item__title' }, item.title), item.revision > 1 ? h('div', { className: 'bf-small bf-muted' }, `Version ${item.revision}`) : null),
+								h(
+									'td',
+									null,
+									h('div', { className: 'bf-item__title' }, item.title),
+									item.revision > 1 ? h('div', { className: 'bf-small bf-muted' }, `Version ${item.revision}`) : null,
+									!traeger && item.ownerTenantId != null ? h('div', { className: 'bf-small bf-muted' }, `vom Träger ${item.ownerTenantId}`) : null
+								),
 								h('td', null, h('span', { className: cx('bf-chip', `bf-chip--${status.key}`) }, status.label)),
 								kind === 'evaluation'
 									? h('td', { className: 'bf-small' }, item.startsAt || item.endsAt ? `${formatDate(item.startsAt) || 'offen'} – ${formatDate(item.endsAt) || 'offen'}` : 'ohne Zeitraum')
@@ -598,7 +612,8 @@ function DefinitionEditor({ definition, onChange }) {
 	);
 }
 
-function AudienceEditor({ value, onChange }) {
+/** `ownTenant`: the Träger an evaluation is fixed to (Träger admins, or one a Träger built). */
+function AudienceEditor({ value, onChange, ownTenant }) {
 	const [tenantText, setTenantText] = useState(listInput(value.audience.tenantIds));
 	const [agencyText, setAgencyText] = useState(listInput(value.audience.agencyIds));
 	const [postcodeText, setPostcodeText] = useState(listInput(value.audience.postcodes));
@@ -627,9 +642,11 @@ function AudienceEditor({ value, onChange }) {
 		h(
 			'div',
 			{ className: 'bf-grid' },
-			h(Field, { label: 'Nur diese Träger (IDs)', hint: 'Mehrere mit Komma trennen. Leer: alle.' }, h('input', { className: 'bf-input', value: tenantText, onChange: (e) => { setTenantText(e.target.value); setAudience({ tenantIds: parseList(e.target.value).map(Number).filter(Number.isInteger) }); } })),
+			ownTenant != null
+				? h(Field, { label: 'Träger', hint: 'Diese Evaluation erreicht nur Personen dieses Trägers.' }, h('input', { className: 'bf-input', value: `Träger ${ownTenant}`, disabled: true }))
+				: h(Field, { label: 'Nur diese Träger (IDs)', hint: 'Mehrere mit Komma trennen. Leer: alle.' }, h('input', { className: 'bf-input', value: tenantText, onChange: (e) => { setTenantText(e.target.value); setAudience({ tenantIds: parseList(e.target.value).map(Number).filter(Number.isInteger) }); } })),
 			h(Field, { label: 'Nur diese Beratungsstellen (IDs)', hint: 'Leer: alle.' }, h('input', { className: 'bf-input', value: agencyText, onChange: (e) => { setAgencyText(e.target.value); setAudience({ agencyIds: parseList(e.target.value).map(Number).filter(Number.isInteger) }); } })),
-			h(Field, { label: 'Nur Postleitzahlen beginnend mit', hint: 'z. B. 80, 81. Greift erst, wenn ORISO Registrierungsdaten an Add-ons gibt; bis dahin erreicht ein PLZ-Filter niemanden.' }, h('input', { className: 'bf-input', value: postcodeText, onChange: (e) => { setPostcodeText(e.target.value); setAudience({ postcodes: parseList(e.target.value).filter((p) => /^\d{1,5}$/.test(p)) }); } }))
+			h(Field, { label: 'Nur Postleitzahlen beginnend mit', hint: 'z. B. 80, 81. ORISO gibt die PLZ bisher nur im Fall der Beratung an Add-ons, nicht für Evaluationen; bis dahin erreicht ein PLZ-Filter niemanden.' }, h('input', { className: 'bf-input', value: postcodeText, onChange: (e) => { setPostcodeText(e.target.value); setAudience({ postcodes: parseList(e.target.value).filter((p) => /^\d{1,5}$/.test(p)) }); } }))
 		)
 	);
 }
@@ -649,7 +666,8 @@ function Editor({ api, notify, id, kind: newKind, onClose, onSaved }) {
 			setDraft({ definition: data.definition, audience: data.audience ?? {}, startsAt: data.startsAt, endsAt: data.endsAt });
 			setProblems(data.problems ?? []);
 		} else if (!id) {
-			setMeta({ kind: newKind, status: 'draft', used: false });
+			const scope = loaded.data?.scope;
+			setMeta({ kind: newKind, status: 'draft', used: false, ownerTenantId: scope?.level === 'tenant' ? scope.tenantId : null });
 			setDraft({ definition: emptyDefinition(newId), audience: { roles: newKind === 'evaluation' ? ['asker'] : [] }, startsAt: null, endsAt: null });
 		}
 	}
@@ -745,7 +763,7 @@ function Editor({ api, notify, id, kind: newKind, onClose, onSaved }) {
 		problems.length > 0
 			? h(Notice, { kind: meta.status === 'draft' ? 'warning' : 'error' }, meta.status === 'draft' ? 'Vor dem Veröffentlichen noch zu klären:' : 'Nicht gespeichert:', h('ul', null, problems.map((problem) => h('li', { key: problem }, problem))))
 			: null,
-		kind === 'evaluation' ? h(AudienceEditor, { key: meta.id ?? 'new', value: draft, onChange: setDraft }) : null,
+		kind === 'evaluation' ? h(AudienceEditor, { key: meta.id ?? 'new', value: draft, onChange: setDraft, ownTenant: meta.ownerTenantId ?? null }) : null,
 		h(DefinitionEditor, { definition: draft.definition, onChange: (definition) => setDraft({ ...draft, definition }) }),
 		h(
 			'div',

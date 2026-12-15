@@ -35,6 +35,7 @@
 	<button data-scene="case">Beratung: Fall + Ratsuchende</button>
 	<button data-scene="consultant">Beratende: Evaluation</button>
 	<button data-scene="admin">Globale Admins</button>
+	<button data-scene="traeger">Träger-Admins</button>
 	<label><input type="checkbox" id="informal"> Duzen</label>
 </header>
 <main id="main"></main>
@@ -47,6 +48,7 @@
 
 	const PEOPLE = {
 		admin: { sub: 'preview-admin', roles: ['tenant-admin'], tenantId: 0 },
+		traeger: { sub: 'preview-traeger', roles: ['tenant-admin'], tenantId: 1, adminLevel: 'tenant' },
 		counsellorInCase: { sub: 'consultant-1', roles: ['consultant'], tenantId: 1, askerId: 'asker-1', sessionId: 4711, agencyId: 1 },
 		counsellor: { sub: 'consultant-1', roles: ['consultant'], tenantId: 1 },
 		asker: { sub: 'asker-1', roles: ['user'], tenantId: 1 }
@@ -54,7 +56,8 @@
 	const SCENES = {
 		case: [['Beratende (consultant.session)', 'consultant.session', 'counsellorInCase'], ['Ratsuchende (asker.navigation)', 'asker.navigation', 'asker']],
 		consultant: [['Beratende (consultant.navigation)', 'consultant.navigation', 'counsellor']],
-		admin: [['Globale Admins (admin.page in ORISO-Admin)', 'admin.page', 'admin']]
+		admin: [['Globale Admins (admin.page in ORISO-Admin)', 'admin.page', 'admin']],
+		traeger: [['Träger-Admins (admin.page in ORISO-Admin)', 'admin.page', 'traeger']]
 	};
 
 	const apiFor = (person) => (path, init = {}) =>
@@ -83,7 +86,7 @@
 			section.append(el);
 			main.append(section);
 			const props = {
-				contract: 'oriso-addon/v1', domElement: el, addon: { name: 'befragungen', version: '0.1.0' }, app: { id: slot === 'admin.page' ? 'editor' : slot.startsWith('consultant.session') ? 'case' : 'participate' },
+				contract: 'oriso-addon/v1', domElement: el, addon: { name: 'befragungen', version: '0.1.0' }, app: { id: slot === 'admin.page' ? (person === 'traeger' ? 'tenant-editor' : 'editor') : slot.startsWith('consultant.session') ? 'case' : 'participate' },
 				slot, user: { id: PEOPLE[person].sub, username: PEOPLE[person].sub, roles: PEOPLE[person].roles }, tenant: { id: PEOPLE[person].tenantId }, locale: 'de',
 				informal: document.getElementById('informal').checked, theme: {}, sessionId: PEOPLE[person].sessionId, askerId: PEOPLE[person].askerId,
 				api: apiFor(person), navigate: () => {}, notify
