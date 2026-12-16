@@ -30,12 +30,13 @@ describe('presets', () => {
 		await seedPresets(store, PRESETS, (line) => log.push(line));
 		await seedPresets(store, PRESETS, (line) => log.push(line));
 		assert.equal(log.length, PRESETS.length);
-		const [created] = await store.active('instrument');
-		assert.equal(created.definition.title, 'Elternfragebogen');
+		const active = await store.active('instrument');
+		assert.equal(active.length, PRESETS.length);
+		const created = active.find((questionnaire) => questionnaire.definition.title === 'Elternfragebogen');
 		assert.equal(created.status, 'active');
 
 		assert.equal(await store.deleteQuestionnaire(created.id), true);
 		await seedPresets(store, PRESETS, (line) => log.push(line));
-		assert.equal((await store.active('instrument')).length, 0);
+		assert.equal((await store.active('instrument')).length, PRESETS.length - 1);
 	});
 });

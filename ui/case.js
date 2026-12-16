@@ -1,7 +1,7 @@
 // Counsellors in a case (consultant.session, consultant.asker-profile): release one of the
 // questionnaires the global admins provide (with what the counsellor fills in at the release),
 // follow its state, remind the client once, read the submitted answers.
-import { AnswerList, QuestionForm, Runner } from './runner.js';
+import { AnswerList, PreviewRunner, QuestionForm } from './runner.js';
 import { Button, Card, Loading, Notice, StatusChip, Title, formatDate, h, idSegment, requestJson, tell, tx, useAppPath, useJson, useState } from './common.js';
 
 /** The view at a path: '' (overview), `answers/<release>`, `preview/<q>` or `release/<q>`. */
@@ -137,7 +137,7 @@ function Preview({ api, id, informal, onClose }) {
 			h('span', null, 'Vorschau – so sieht die ratsuchende Person den Fragebogen. Es wird nichts gespeichert.'),
 			h('span', { className: 'bf-row' }, h(Button, { kind: 'text', iconName: 'back', onClick: () => setRun(run + 1) }, 'Neu starten'), h(Button, { kind: 'outlined', onClick: onClose }, 'Vorschau schließen'))
 		),
-		h(Runner, { key: run, definition: state.data.definition, informal, onSubmit: async () => ({}), onClose })
+		h(PreviewRunner, { key: run, definition: state.data.definition, informal, onClose })
 	);
 }
 

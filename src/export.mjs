@@ -2,7 +2,7 @@
 // for Excel. Two forms: readable (question texts and answer texts) and coded (variable names and
 // answer codes, for statistics). Not anonymised yet: delphi still decides what the export may contain.
 
-import { QUESTION_TYPES, formatAnswer, isAnswerable, otherKey, questionsOf, visibility } from './survey.mjs';
+import { QUESTION_TYPES, formatAnswer, isAnswerable, otherKey, questionLabel, questionsOf, slotName, visibility } from './survey.mjs';
 import { ROLES } from './audience.mjs';
 import { PROFILE_COLUMNS } from './profile.mjs';
 
@@ -25,7 +25,7 @@ const columnsOf = (revisions) => {
 	for (const { definition } of [...revisions].reverse()) {
 		for (const question of questionsOf(definition).filter(isAnswerable)) {
 			if (!columns.has(question.id)) {
-				columns.set(question.id, question.label);
+				columns.set(question.id, questionLabel(question));
 			}
 		}
 	}
@@ -80,7 +80,7 @@ export const toCsv = ({ questionnaire, revisions, responses }) => {
 // ---------------------------------------------------------------------------------------------
 // Coded export
 
-const MISSING_KIND = { choice: 'choice', choices: 'multi', matrix: 'choice', number: 'number', text: 'text', date: 'text' };
+const MISSING_KIND = { choice: 'choice', choices: 'multi', matrix: 'choice', number: 'number', numbers: 'number', text: 'text', date: 'text' };
 
 /** The code of an option: its own, or its position counted from 1. */
 const optionCode = (question, optionId) => {
@@ -97,12 +97,59 @@ const optionCode = (question, optionId) => {
  * - multiple choice: one column per option with the selected or unselected code; an option with a
  *   text field writes its text when selected;
  * - matrix: one column per row with the code of the chosen column;
+ * - several numbers: one column per row (a tick box row as a multiple choice: 2, 1, missing 0);
+ * - numbered variables (`slots`): `subcode01` … with the codes of the chosen options in order, or,
+ *   with `of`, this question's answers for the options chosen there, in the same order;
  * - everything else: one column with the value.
+ *
+ * A multiple choice that may stay empty (`emptyIsAnswer`) counts as answered once it was shown.
  */
+const linkedTo = (entry, optionId) => entry.showIf?.anyOf?.includes(optionId);
+
+const slotColumns = (question, kind) =>
+	Array.from({ length: question.slots.count }, (_, index) => ({
+		name: slotName(question.slots.variable, index + 1),
+		value: (answers, shown, missing) => {
+			const own = answers?.[question.id];
+			if (!question.slots.of) {
+				const chosen = shown.has(question.id) ? own?.[index] : undefined;
+				return chosen === undefined ? missing : optionCode(question, chosen);
+			}
+			const source = answers?.[question.slots.of]?.[index];
+			if (source === undefined || !shown.has(question.id)) {
+				return missing;
+			}
+			if (kind === 'numbers') {
+				const value = own?.[question.rows.find((row) => linkedTo(row, source))?.id];
+				return value === undefined ? missing : String(value);
+			}
+			const option = question.options.find((candidate) => linkedTo(candidate, source));
+			if (!option || (own === undefined && !question.emptyIsAnswer)) {
+				return missing;
+			}
+			return own?.includes(option.id) ? question.selectedCode : question.unselectedCode;
+		}
+	}));
+
 const questionColumns = (question) => {
 	const name = question.variable ?? question.id;
 	const answerOf = (answers, shown) => (shown.has(question.id) ? answers?.[question.id] : undefined);
 	const kind = QUESTION_TYPES[question.type].answer;
+	if (question.slots) {
+		return slotColumns(question, kind);
+	}
+	if (kind === 'numbers') {
+		return question.rows.map((row, index) => ({
+			name: row.variable ?? `${name}_${index + 1}`,
+			value: (answers, shown, missing) => {
+				const given = answerOf(answers, shown);
+				if (row.check) {
+					return given === undefined ? '0' : given[row.id] ? '2' : '1';
+				}
+				return given?.[row.id] === undefined ? missing : String(given[row.id]);
+			}
+		}));
+	}
 	if (kind === 'choice') {
 		return [
 			{ name, value: (answers, shown, missing) => { const value = answerOf(answers, shown); return value === undefined ? missing : optionCode(question, value); } },
@@ -121,12 +168,12 @@ const questionColumns = (question) => {
 			name: option.variable ?? `${name}_${index + 1}`,
 			text: option.other,
 			value: (answers, shown, missing) => {
-				const value = answerOf(answers, shown);
+				const value = answerOf(answers, shown) ?? (question.emptyIsAnswer && shown.has(question.id) ? [] : undefined);
 				if (value === undefined) {
-					return missing;
+					return option.other ? (question.emptyText ?? missing) : missing;
 				}
 				if (!value.includes(option.id)) {
-					return question.unselectedCode;
+					return option.other ? (question.emptyText ?? question.unselectedCode) : question.unselectedCode;
 				}
 				return option.other ? answers[otherKey(question.id, option.id)] || question.selectedCode : question.selectedCode;
 			}

@@ -117,8 +117,15 @@ Two uses, agreed with delphi on 2026-12-08:
   decides what the export may contain. Free text that could start a formula is prefixed with `'`.
 - Presets (`src/presets`): questionnaires the add-on brings along are created and published once
   at start (table `presets`); admins change or close them like any other, a deleted one does not
-  come back. Now: the DigiSucht *Elternfragebogen* with the variable names and codes of delphi's
-  specification.
+  come back, and a later change of the file does not reach an already created one. Now: the
+  DigiSucht *Elternfragebogen* and *Einstiegsbefragung* with the variable names and codes of
+  delphi's specification; decisions where it leaves something open are marked "Decision" in the file.
+- For the *Einstiegsbefragung* the model also knows: several numbers in one question (`numbers`),
+  options and rows with their own condition (one row per substance chosen before), groups,
+  conditions of which one is enough (`{ any: [...] }`), numbered export variables (`slots`:
+  `subcode01` …), matrix rows "n days ago" shown with their date (kept from the first answer, stored
+  as `<question>.day`), numbering in the order shown, and counsellor answers prefilled from the
+  registration. The editor keeps these; not all of them can be changed there.
 - Deletion: `user.deleted` removes everything a person answered or was given; deleted
   counsellors and admins are replaced in `released_by` / `created_by`.
 - Data: MariaDB, own schema `befragungen` in the platform's MariaDB (created by a job in the infra,
@@ -146,10 +153,14 @@ Two uses, agreed with delphi on 2026-12-08:
 - **Anonymisation of the export** and which metadata it may hold: delphi.
 - **Agency admins** (tender: permission per admin level): global and Träger admins are done;
   agency admins would need evaluations limited to their agencies.
-- *Einstiegsbefragung* and *Nachbefragung* from delphi: need per-option follow-up questions (one
-  row per substance chosen before), the last seven days with dates and computed amounts; the
-  Nachbefragung also the tools a client was given and consent for the counsellor to see the
-  answers. Ended early and affected person or relative are covered by the counsellor's pages.
+- *Einstiegsbefragung*, to settle with delphi: the missing code of `dauer_angeho01`–`14` (9999
+  here, since 99 is a possible number of months), the assignment of `ktbegpg01`–`15` to the games,
+  what happens when a client answers `suizid` with yes, the link to the privacy policy, and whether
+  grams of pure alcohol are needed besides the numbers of drinks.
+- CSV "in ANSI format" (delphi's specification): the export is UTF-8 with BOM.
+- *Nachbefragung* from delphi: still needs the tools a client was given and consent for the
+  counsellor to see the answers. Ended early and affected person or relative are covered by the
+  counsellor's pages.
 - Exporting unfinished questionnaires, which delphi's specification asks for: the participants
   are told their answers count once sent, so this needs a decision first.
 

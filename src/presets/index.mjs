@@ -1,9 +1,10 @@
 // Questionnaires the add-on brings along. On start each one is created and published once; an admin
 // can change, close or delete it like any other, and a deleted one does not come back.
 import { cleanDefinition } from '../survey.mjs';
+import { einstiegsbefragung } from './einstiegsbefragung.mjs';
 import { elternfragebogen } from './elternfragebogen.mjs';
 
-export const PRESETS = [elternfragebogen];
+export const PRESETS = [einstiegsbefragung, elternfragebogen];
 
 const presetId = (() => {
 	let counter = 0;

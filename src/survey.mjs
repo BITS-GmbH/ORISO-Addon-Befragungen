@@ -10,6 +10,7 @@ export const QUESTION_TYPES = {
 	multi: { label: 'Mehrfachauswahl (Checkboxen)', answer: 'choices', choice: true, options: true },
 	matrix: { label: 'Matrix (mehrere Aussagen, eine Skala)', answer: 'matrix', options: true },
 	number: { label: 'Zahl', answer: 'number' },
+	numbers: { label: 'Zahlen (mehrere Zeilen)', answer: 'numbers' },
 	slider: { label: 'Schieberegler', answer: 'number' },
 	date: { label: 'Datum', answer: 'date' },
 	info: { label: 'Hinweistext (ohne Antwort)', answer: null }
@@ -58,6 +59,32 @@ export const otherKey = (questionId, optionId) => `${questionId}.${optionId}`;
 export const questionsOf = (definition) =>
 	(definition?.pages ?? []).flatMap((page, pageIndex) => page.questions.map((question) => ({ ...question, pageIndex })));
 
+/** Key of the date the rows "n days ago" of a matrix count back from: the day it was first answered. */
+export const dayKey = (questionId) => `${questionId}.day`;
+
+const dayBefore = (day, daysAgo) => new Date(Date.parse(day) - daysAgo * 24 * 60 * 60 * 1000);
+
+const dayText = (day, daysAgo) =>
+	dayBefore(day, daysAgo).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'UTC' });
+
+/** The text of a matrix row; a row "n days ago" shows its date once `today` or the stored day is known. */
+export const rowLabel = (question, row, answers, today) => {
+	const day = answers?.[dayKey(question.id)] ?? today;
+	if (!row.daysAgo || !day) {
+		return row.label;
+	}
+	return `${row.daysAgo === 1 && day === today ? 'gestern, ' : ''}${dayText(day, row.daysAgo)}`;
+};
+
+/** The question text; `{tag}` becomes the date of the day the question is about (`day`). */
+export const questionLabel = (question, answers) => {
+	if (!question.day) {
+		return question.label;
+	}
+	const day = answers?.[dayKey(question.day.question)];
+	return question.label.replace('{tag}', day ? `am ${dayText(day, question.day.daysAgo)}` : `vor ${question.day.daysAgo} ${question.day.daysAgo === 1 ? 'Tag' : 'Tagen'}`);
+};
+
 export const isAnswerable = (question) => QUESTION_TYPES[question.type]?.answer != null;
 
 /**
@@ -67,16 +94,28 @@ export const isAnswerable = (question) => QUESTION_TYPES[question.type]?.answer 
 export const isCounsellorPage = (page) => page?.byCounsellor === true;
 
 /** Where a question of the counsellor can be filled in from before the release. */
-export const PREFILLS = { 'released-tools': 'Freigegebene Beratungstools' };
+export const PREFILLS = {
+	'released-tools': 'Freigegebene Beratungstools',
+	'registration-topic': 'Thema der Registrierung',
+	'registration-relation': 'Beratung für (Registrierung)',
+	'registration-gender': 'Geschlecht (Registrierung)'
+};
+
+const PROFILE_VALUE = {
+	'registration-topic': (profile) => profile?.topic?.name,
+	'registration-relation': (profile) => profile?.counsellingRelation,
+	'registration-gender': (profile) => profile?.gender
+};
 
 const normal = (text) => String(text ?? '').trim().toLocaleLowerCase('de');
 
 /**
  * Answers to prefill for the counsellor's questions that name a source: for `released-tools` the
  * options of a multiple choice whose text (or code) is the title (or id) of a tool released to the
- * client. The counsellor can still change them.
+ * client; for the registration the options whose text, code or one of its `sources` is the value the
+ * client registered with. The counsellor can still change them.
  */
-export const prefillAnswers = (definition, { releasedTools } = {}) => {
+export const prefillAnswers = (definition, { releasedTools, profile } = {}) => {
 	const answers = {};
 	for (const page of (definition?.pages ?? []).filter(isCounsellorPage)) {
 		for (const question of page.questions) {
@@ -86,6 +125,11 @@ export const prefillAnswers = (definition, { releasedTools } = {}) => {
 				if (chosen.length > 0) {
 					answers[question.id] = chosen.map((option) => option.id);
 				}
+			}
+			const registered = normal(PROFILE_VALUE[question.prefill]?.(profile));
+			const option = registered && question.options?.find((candidate) => [candidate.label, candidate.code, ...(candidate.sources ?? [])].some((text) => normal(text) === registered));
+			if (option) {
+				answers[question.id] = question.type === 'multi' ? [option.id] : option.id;
 			}
 		}
 	}
@@ -125,8 +169,11 @@ export const withReleaseAnswers = (definition, input, releaseAnswers) => {
 /** Whether a question can carry a condition of a later question or page. */
 export const canBeCondition = (question) => ['choice', 'choices', 'number', 'matrix'].includes(QUESTION_TYPES[question.type]?.answer);
 
-/** The conditions of a `showIf` as a list: one condition, or all of `{ all: [...] }`. */
-export const conditionsOf = (showIf) => (!showIf ? [] : Array.isArray(showIf.all) ? showIf.all : [showIf]);
+/** The conditions of a `showIf` as a list: one condition, those of `{ all: [...] }` or of `{ any: [...] }`. */
+export const conditionsOf = (showIf) => (!showIf ? [] : Array.isArray(showIf.all) ? showIf.all : Array.isArray(showIf.any) ? showIf.any : [showIf]);
+
+/** Whether one of several conditions is enough. */
+export const isAny = (showIf) => Array.isArray(showIf?.any);
 
 /**
  * Checks and normalises a definition. Returns `{ definition, problems }`; with problems the
@@ -215,7 +262,7 @@ export const cleanDefinition = (input, newId) => {
 			.slice(0, LIMITS.conditions)
 			.map((entry, index) => condition(entry, list.length > 1 ? `${where}, Bedingung ${index + 1}` : where))
 			.filter(Boolean);
-		return kept.length === 0 ? null : kept.length === 1 ? kept[0] : { all: kept };
+		return kept.length === 0 ? null : kept.length === 1 ? kept[0] : isAny(raw) ? { any: kept } : { all: kept };
 	};
 
 	const pages = pagesIn.slice(0, LIMITS.pages).map((pageIn, pageIndex) => {
@@ -276,6 +323,17 @@ export const cleanDefinition = (input, newId) => {
 					if (kind.choice && optionIn?.other === true) {
 						option.other = true;
 					}
+					const group = str(optionIn?.group, LIMITS.option);
+					if (group) {
+						option.group = group;
+					}
+					const optionShowIf = type === 'matrix' ? null : showIf(optionIn?.showIf, where);
+					if (optionShowIf) {
+						option.showIf = optionShowIf;
+					}
+					if (Array.isArray(optionIn?.sources)) {
+						option.sources = optionIn.sources.map((source) => str(source, LIMITS.option)).filter(Boolean).slice(0, 10);
+					}
 					if (type === 'multi' && optionIn?.exclusive === true) {
 						option.exclusive = true;
 					}
@@ -302,8 +360,19 @@ export const cleanDefinition = (input, newId) => {
 			if (type === 'multi') {
 				question.selectedCode = code(questionIn.selectedCode) || '1';
 				question.unselectedCode = code(questionIn.unselectedCode) || '0';
+				const most = optionalNumber(questionIn.max);
+				if (Number.isInteger(most) && most > 0) {
+					question.max = most;
+				}
+				if (questionIn.emptyIsAnswer === true) {
+					question.emptyIsAnswer = true;
+				}
+				// What the column of a free text holds without text; by default the code for not selected.
+				if (typeof questionIn.emptyText === 'string') {
+					question.emptyText = code(questionIn.emptyText);
+				}
 			}
-			if (type === 'matrix') {
+			if (type === 'matrix' || type === 'numbers') {
 				const rowsIn = Array.isArray(questionIn.rows) ? questionIn.rows : [];
 				if (rowsIn.length > LIMITS.rows) {
 					problems.push(`${name}: Höchstens ${LIMITS.rows} Zeilen.`);
@@ -315,13 +384,65 @@ export const cleanDefinition = (input, newId) => {
 					if (rowVariable) {
 						row.variable = rowVariable;
 					}
+					const group = str(rowIn?.group, LIMITS.option);
+					if (group) {
+						row.group = group;
+					}
+					const rowShowIf = showIf(rowIn?.showIf, where);
+					if (rowShowIf) {
+						row.showIf = rowShowIf;
+					}
+					if (type === 'matrix' && Number.isInteger(rowIn?.daysAgo) && rowIn.daysAgo > 0 && rowIn.daysAgo <= 31) {
+						row.daysAgo = rowIn.daysAgo;
+					}
+					if (type === 'numbers') {
+						if (rowIn?.check === true) {
+							row.check = true;
+						} else {
+							const min = optionalNumber(rowIn?.min);
+							const max = optionalNumber(rowIn?.max);
+							row.min = Number.isFinite(min) ? min : null;
+							row.max = Number.isFinite(max) ? max : null;
+							row.unit = str(rowIn?.unit, 50);
+							if (row.min !== null && row.max !== null && row.min > row.max) {
+								problems.push(`${where}: Der kleinste Wert ist größer als der größte.`);
+							}
+						}
+					}
 					return row;
 				});
 				if (question.rows.length === 0) {
-					problems.push(`${name}: Eine Matrix braucht mindestens eine Zeile.`);
+					problems.push(`${name}: Die Frage braucht mindestens eine Zeile.`);
 				}
 				if (question.rows.some((row) => !row.label)) {
 					problems.push(`${name}: Eine Zeile hat keinen Text.`);
+				}
+			}
+			if (type === 'numbers') {
+				question.need = ['any', 'one'].includes(questionIn.need) ? questionIn.need : 'all';
+				if (questionIn.inMonths === true) {
+					question.inMonths = true;
+				}
+			}
+			if ((type === 'multi' || type === 'numbers') && questionIn.slots && typeof questionIn.slots === 'object') {
+				const { of, count: size } = questionIn.slots;
+				const slotVariable = str(questionIn.slots.variable, 60);
+				const source = of === undefined ? null : known.get(of);
+				if (!VARIABLE.test(slotVariable) || !Number.isInteger(size) || size < 1 || size > 99 || (of !== undefined && source?.type !== 'multi')) {
+					problems.push(`${name}: Die durchnummerierten Exportvariablen sind unvollständig.`);
+				} else {
+					for (let slot = 1; slot <= size; slot += 1) {
+						variable(slotName(slotVariable, slot), name);
+					}
+					question.slots = { ...(source ? { of: source.id } : {}), variable: slotVariable, count: size };
+				}
+			}
+			if (questionIn.day && typeof questionIn.day === 'object') {
+				const source = known.get(questionIn.day.question);
+				if (source?.type !== 'matrix' || !source.rows.some((row) => row.daysAgo === questionIn.day.daysAgo)) {
+					problems.push(`${name}: Der Tag der Frage bezieht sich auf keine vorherige Tagesfrage.`);
+				} else {
+					question.day = { question: source.id, daysAgo: questionIn.day.daysAgo };
 				}
 			}
 			if (type === 'number' || type === 'slider') {
@@ -339,7 +460,7 @@ export const cleanDefinition = (input, newId) => {
 				question.minLabel = str(questionIn.minLabel, LIMITS.option);
 				question.maxLabel = str(questionIn.maxLabel, LIMITS.option);
 			}
-			if (type === 'multi' && pageIn?.byCounsellor === true && Object.hasOwn(PREFILLS, questionIn.prefill)) {
+			if ((type === 'multi' || (kind.choice && questionIn.prefill !== 'released-tools')) && pageIn?.byCounsellor === true && Object.hasOwn(PREFILLS, questionIn.prefill)) {
 				question.prefill = questionIn.prefill;
 			}
 			const questionShowIf = showIf(questionIn.showIf, name);
@@ -381,6 +502,7 @@ export const cleanDefinition = (input, newId) => {
 			intro: str(input?.intro, LIMITS.intro),
 			outro: str(input?.outro, LIMITS.intro),
 			pages,
+			...(input?.numbered === true ? { numbered: true } : {}),
 			export: {
 				fileName: /^[A-Za-z0-9_.-]*$/.test(fileName) ? fileName : '',
 				delimiter: exportIn.delimiter === ',' ? ',' : ';',
@@ -411,7 +533,17 @@ const holds = (condition, answers, shown) => {
 	return given.some((value) => condition.anyOf.includes(value));
 };
 
-const matches = (showIf, answers, shown) => conditionsOf(showIf).every((condition) => holds(condition, answers, shown));
+const matches = (showIf, answers, shown) => {
+	const test = (condition) => holds(condition, answers, shown);
+	return isAny(showIf) ? showIf.any.some(test) : conditionsOf(showIf).every(test);
+};
+
+/** The options or rows of a question that are shown; `shown` are the ids of the shown questions. */
+export const shownOptions = (question, answers, shown) => question.options.filter((option) => matches(option.showIf, answers, shown));
+export const shownRows = (question, answers, shown) => question.rows.filter((row) => matches(row.showIf, answers, shown));
+
+/** The name of a numbered export variable: `subcode` and 1 give `subcode01`. */
+export const slotName = (variable, slot) => `${variable}${String(slot).padStart(2, '0')}`;
 
 /**
  * Which pages and questions are shown for these answers: a condition only holds when the question
@@ -455,6 +587,9 @@ const cleanValue = (question, value) => {
 			if (valid.length > 1 && valid.some((option) => option.exclusive)) {
 				return undefined;
 			}
+			if (question.max && valid.length > question.max) {
+				return undefined;
+			}
 			return valid.length > 0 ? valid.map((option) => option.id) : undefined;
 		}
 		case 'matrix': {
@@ -465,6 +600,23 @@ const cleanValue = (question, value) => {
 					.map((row) => [row.id, given[row.id]])
 			);
 			return Object.keys(valid).length > 0 ? valid : undefined;
+		}
+		case 'numbers': {
+			const given = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+			const valid = {};
+			for (const row of question.rows) {
+				const raw = given[row.id];
+				if (raw === undefined || raw === null || raw === '' || raw === false) {
+					continue;
+				}
+				const number = row.check ? 1 : Number(raw);
+				if (!Number.isInteger(number) || (!row.check && ((row.min !== null && number < row.min) || (row.max !== null && number > row.max)))) {
+					return undefined;
+				}
+				valid[row.id] = number;
+			}
+			const size = Object.keys(valid).length;
+			return size === 0 || (question.need === 'one' && size > 1) ? undefined : valid;
 		}
 		case 'number': {
 			if (value === '' || value === null || value === undefined) {
@@ -495,7 +647,31 @@ const chosenOthers = (question, value) => {
 	return question.options.filter((option) => option.other && chosen.includes(option.id));
 };
 
-/** Keeps only valid answers to questions that are shown for these answers. */
+/** Whether an answer is valid for its question on its own, without the conditions around it. */
+export const isValidAnswer = (question, value) => cleanValue(question, value) !== undefined;
+
+/** An answer without the options or rows that are not shown (any more). */
+const withoutHidden = (question, value, answers, shown) => {
+	const { answer, choice } = QUESTION_TYPES[question.type];
+	if (choice && question.options.some((option) => option.showIf)) {
+		const ids = new Set(shownOptions(question, answers, shown).map((option) => option.id));
+		if (answer === 'choice') {
+			return ids.has(value) ? value : undefined;
+		}
+		const kept = value.filter((id) => ids.has(id));
+		return kept.length === value.length ? value : kept.length > 0 ? kept : undefined;
+	}
+	if ((answer === 'matrix' || answer === 'numbers') && question.rows.some((row) => row.showIf)) {
+		const rows = shownRows(question, answers, shown).filter((row) => value[row.id] !== undefined);
+		if (rows.length === Object.keys(value).length) {
+			return value;
+		}
+		return rows.length > 0 ? Object.fromEntries(rows.map((row) => [row.id, value[row.id]])) : undefined;
+	}
+	return value;
+};
+
+/** Keeps only valid answers to questions, options and rows that are shown for these answers. */
 export const cleanAnswers = (definition, input) => {
 	const raw = input && typeof input === 'object' ? input : {};
 	const valid = {};
@@ -511,15 +687,39 @@ export const cleanAnswers = (definition, input) => {
 						valid[key] = text;
 					}
 				}
+				const day = raw[dayKey(question.id)];
+				if (question.type === 'matrix' && question.rows.some((row) => row.daysAgo) && typeof day === 'string' && DATE.test(day) && !Number.isNaN(Date.parse(day))) {
+					valid[dayKey(question.id)] = day;
+				}
 			}
 		}
 	}
 	// Answers can hide questions answered before; repeat until nothing hidden is left.
+	const byId = new Map(questionsOf(definition).map((question) => [question.id, question]));
 	let answers = valid;
-	for (let round = 0; round < 10; round += 1) {
+	for (let round = 0; round < 20; round += 1) {
 		const { questions } = visibility(definition, answers);
-		const kept = Object.fromEntries(Object.entries(answers).filter(([key]) => questions.has(key.split('.')[0])));
-		if (Object.keys(kept).length === Object.keys(answers).length) {
+		const kept = {};
+		let changed = false;
+		for (const [key, value] of Object.entries(answers)) {
+			const [questionId, part] = key.split('.');
+			const question = byId.get(questionId);
+			const next = !questions.has(questionId) ? undefined : part === undefined ? withoutHidden(question, value, answers, questions) : value;
+			changed ||= next !== value;
+			if (next !== undefined) {
+				kept[key] = next;
+			}
+		}
+		// The text of an option goes with the option, the day with its question.
+		for (const key of Object.keys(kept).filter((candidate) => candidate.includes('.'))) {
+			const [questionId, part] = key.split('.');
+			const question = byId.get(questionId);
+			if (kept[questionId] === undefined || (question.options && QUESTION_TYPES[question.type].choice && ![kept[questionId]].flat().includes(part))) {
+				delete kept[key];
+				changed = true;
+			}
+		}
+		if (!changed) {
 			return kept;
 		}
 		answers = kept;
@@ -527,16 +727,31 @@ export const cleanAnswers = (definition, input) => {
 	return answers;
 };
 
-/** Whether a shown question still lacks its answer; a required matrix needs every row. */
-const isMissing = (question, value) =>
-	value === undefined || (question.type === 'matrix' && question.rows.some((row) => value[row.id] === undefined));
+/** Whether a shown question still lacks its answer; a required matrix needs every shown row. */
+const isMissing = (question, answers, shown) => {
+	const value = answers?.[question.id];
+	if (question.type === 'matrix' || (question.type === 'numbers' && question.need === 'all')) {
+		return shownRows(question, answers, shown).some((row) => !row.check && value?.[row.id] === undefined);
+	}
+	return value === undefined;
+};
 
 /** Required questions that are shown and still have no answer, in order. */
 export const missingRequired = (definition, answers) => {
 	const { questions } = visibility(definition, answers);
 	return questionsOf(definition)
-		.filter((question) => question.required && questions.has(question.id) && isMissing(question, answers?.[question.id]))
+		.filter((question) => question.required && questions.has(question.id) && isMissing(question, answers, questions))
 		.map((question) => question.id);
+};
+
+/** A number of a row with its unit; months are written as years and months. */
+export const formatRowNumber = (question, row, value) => {
+	if (!question.inMonths) {
+		return row.unit ? `${value} ${row.unit}` : String(value);
+	}
+	const years = Math.floor(value / 12);
+	const months = value % 12;
+	return [years > 0 ? `${years} ${years === 1 ? 'Jahr' : 'Jahre'}` : '', months > 0 || years === 0 ? `${months} ${months === 1 ? 'Monat' : 'Monate'}` : ''].filter(Boolean).join(', ');
 };
 
 const optionLabel = (question, id, answers) => {
@@ -563,7 +778,13 @@ export const formatAnswer = (question, value, answers) => {
 	if (question.type === 'matrix') {
 		return question.rows
 			.filter((row) => value[row.id] !== undefined)
-			.map((row) => `${row.label}: ${optionLabel(question, value[row.id])}`)
+			.map((row) => `${rowLabel(question, row, answers)}: ${optionLabel(question, value[row.id])}`)
+			.join('; ');
+	}
+	if (question.type === 'numbers') {
+		return question.rows
+			.filter((row) => value[row.id] !== undefined)
+			.map((row) => (row.check ? row.label : `${row.label}: ${formatRowNumber(question, row, value[row.id])}`))
 			.join('; ');
 	}
 	if (question.type === 'date' && DATE.test(value)) {
@@ -571,6 +792,16 @@ export const formatAnswer = (question, value, answers) => {
 		return `${day}.${month}.${year}`;
 	}
 	return String(value);
+};
+
+const numberStats = (values) => {
+	const numbers = values.filter((value) => typeof value === 'number');
+	const sum = numbers.reduce((total, value) => total + value, 0);
+	return {
+		min: numbers.length ? Math.min(...numbers) : null,
+		max: numbers.length ? Math.max(...numbers) : null,
+		mean: numbers.length ? Math.round((sum / numbers.length) * 100) / 100 : null
+	};
 };
 
 const countOptions = (options, values) => {
@@ -595,7 +826,7 @@ export const summarize = (definition, responses) =>
 		.map((question) => {
 			const answered = responses.filter((response) => response.answers?.[question.id] !== undefined);
 			const values = answered.map((response) => response.answers[question.id]);
-			const base = { id: question.id, label: question.label, type: question.type, answered: values.length };
+			const base = { id: question.id, label: questionLabel(question), type: question.type, answered: values.length };
 			if (QUESTION_TYPES[question.type].choice) {
 				return { ...base, options: countOptions(question.options, values) };
 			}
@@ -610,13 +841,15 @@ export const summarize = (definition, responses) =>
 				};
 			}
 			if (QUESTION_TYPES[question.type].answer === 'number') {
-				const numbers = values.filter((value) => typeof value === 'number');
-				const sum = numbers.reduce((total, value) => total + value, 0);
+				return { ...base, ...numberStats(values) };
+			}
+			if (question.type === 'numbers') {
 				return {
 					...base,
-					min: numbers.length ? Math.min(...numbers) : null,
-					max: numbers.length ? Math.max(...numbers) : null,
-					mean: numbers.length ? Math.round((sum / numbers.length) * 100) / 100 : null
+					numberRows: question.rows.map((row) => {
+						const given = values.map((value) => value[row.id]).filter((value) => value !== undefined);
+						return { id: row.id, label: row.label, check: row.check === true, unit: question.inMonths ? 'Monate' : (row.unit ?? ''), answered: given.length, ...numberStats(given) };
+					})
 				};
 			}
 			return { ...base, texts: answered.map((response) => formatAnswer(question, response.answers[question.id], response.answers)) };

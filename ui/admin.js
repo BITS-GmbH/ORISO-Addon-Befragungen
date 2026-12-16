@@ -1,8 +1,8 @@
 // Administration in ORISO-Admin (admin.page, admin.navigation). Global admins: questionnaires
 // counsellors can release, evaluations for groups of users, results and CSV export. Träger admins:
 // evaluations for their own Träger, with results and export; the server decides who sees what.
-import { LIMITS, MISSING_KINDS, OPERATORS, QUESTION_TYPES, canBeCondition, conditionsOf, emptyDefinition, questionsOf } from './survey.mjs';
-import { Runner } from './runner.js';
+import { LIMITS, MISSING_KINDS, OPERATORS, QUESTION_TYPES, PREFILLS, canBeCondition, conditionsOf, emptyDefinition, isAny, questionsOf } from './survey.mjs';
+import { PreviewRunner } from './runner.js';
 import {
 	Button,
 	Fragment,
@@ -184,7 +184,7 @@ const newOption = () => ({ id: newId(), label: '' });
 /** Fields a question of this type needs; `from` keeps what fits (options, range) when the type changes. */
 const typeFields = (type, from = {}) => ({
 	options: QUESTION_TYPES[type].options ? (from.options?.length ? from.options : [newOption(), newOption()]) : undefined,
-	rows: type === 'matrix' ? (from.rows?.length ? from.rows : [newOption()]) : undefined,
+	rows: type === 'matrix' || type === 'numbers' ? (from.rows?.length ? from.rows : [newOption()]) : undefined,
 	min: type === 'number' ? (from.min ?? null) : type === 'slider' ? (from.min ?? 0) : undefined,
 	max: type === 'number' ? (from.max ?? null) : type === 'slider' ? (from.max ?? 100) : undefined,
 	minLabel: type === 'slider' ? (from.minLabel ?? '') : undefined,
@@ -215,7 +215,7 @@ const conditionOn = (target) =>
 		? { question: target.id, op: 'eq', value: target.min ?? 0 }
 		: { question: target.id, ...(target.type === 'matrix' ? { row: target.rows[0]?.id } : {}), anyOf: [] };
 
-function ConditionRow({ condition, candidates, onChange, onRemove, first }) {
+function ConditionRow({ condition, candidates, onChange, onRemove, first, any }) {
 	const target = candidates.find((candidate) => candidate.id === condition.question) ?? candidates[0];
 	const numeric = QUESTION_TYPES[target.type].answer === 'number';
 	const anyOf = condition.anyOf ?? [];
@@ -225,7 +225,7 @@ function ConditionRow({ condition, candidates, onChange, onRemove, first }) {
 		h(
 			'div',
 			{ className: 'bf-row' },
-			h('span', { className: 'bf-small' }, first ? 'Nur anzeigen, wenn bei' : 'und bei'),
+			h('span', { className: 'bf-small' }, first ? 'Nur anzeigen, wenn bei' : any ? 'oder bei' : 'und bei'),
 			h(
 				'select',
 				{ className: 'bf-select bf-grow', value: target.id, onChange: (e) => onChange(conditionOn(candidates.find((candidate) => candidate.id === e.target.value))) },
@@ -288,14 +288,15 @@ function ConditionRow({ condition, candidates, onChange, onRemove, first }) {
 	);
 }
 
-/** Conditions of a page or question; several must all hold. */
+/** Conditions of a page or question; of several all must hold, or one is enough. */
 function ConditionEditor({ value, candidates, onChange }) {
 	const usable = candidates.filter(canBeCondition);
 	if (usable.length === 0) {
 		return null;
 	}
 	const list = conditionsOf(value);
-	const store = (next) => onChange(next.length === 0 ? null : next.length === 1 ? next[0] : { all: next });
+	const any = isAny(value);
+	const store = (next, either = any) => onChange(next.length === 0 ? null : next.length === 1 ? next[0] : either ? { any: next } : { all: next });
 	if (list.length === 0) {
 		return h(Button, { kind: 'text', onClick: () => store([conditionOn(usable[0])]) }, 'Nur anzeigen, wenn …');
 	}
@@ -308,15 +309,32 @@ function ConditionEditor({ value, candidates, onChange }) {
 				condition,
 				candidates: usable,
 				first: index === 0,
+				any,
 				onChange: (next) => store(list.map((entry, i) => (i === index ? next : entry))),
 				onRemove: () => store(list.filter((_, i) => i !== index))
 			})
 		),
+		list.length > 1
+			? h(
+					'label',
+					{ className: 'bf-row bf-small' },
+					'Es müssen gelten:',
+					h(
+						'select',
+						{ className: 'bf-select', style: { width: 'auto' }, value: any ? 'any' : 'all', onChange: (e) => store(list, e.target.value === 'any') },
+						h('option', { value: 'all' }, 'alle Bedingungen (und)'),
+						h('option', { value: 'any' }, 'mindestens eine (oder)')
+					)
+				)
+			: null,
 		list.length < LIMITS.conditions
-			? h('div', null, h(Button, { kind: 'text', iconName: 'add', onClick: () => store([...list, conditionOn(usable[0])]) }, 'Weitere Bedingung (und)'))
+			? h('div', null, h(Button, { kind: 'text', iconName: 'add', onClick: () => store([...list, conditionOn(usable[0])]) }, 'Weitere Bedingung'))
 			: null
 	);
 }
+
+/** Options and rows with their own condition (set in the built-in questionnaires) are only marked. */
+const conditionNote = (entry) => (entry.showIf ? h('span', { className: 'bf-small bf-muted' }, 'erscheint nur bei passender früherer Antwort') : null);
 
 /** Answer options, or the columns of a matrix: text, code and, by type, export column and flags. */
 function OptionsEditor({ question, set }) {
@@ -374,6 +392,7 @@ function OptionsEditor({ question, set }) {
 										'schließt andere aus'
 									)
 								: null,
+							conditionNote(option),
 							multi || option.other
 								? h('input', {
 										className: 'bf-input bf-input--variable',
@@ -391,19 +410,35 @@ function OptionsEditor({ question, set }) {
 	);
 }
 
-/** The statements of a matrix, each answered on the shared scale. */
+/** The statements of a matrix, each answered on the shared scale, or the rows of several numbers. */
 function RowsEditor({ question, set }) {
 	const rows = question.rows ?? [];
+	const numbers = question.type === 'numbers';
+	const bound = (row, key, label) =>
+		h('input', {
+			type: 'number',
+			className: 'bf-input bf-input--code',
+			value: row[key] ?? '',
+			placeholder: label,
+			'aria-label': label,
+			onChange: (e) => setRow(row, { [key]: e.target.value === '' ? null : Number(e.target.value) })
+		});
 	const setRow = (row, patch) => set({ rows: rows.map((r) => (r.id === row.id ? { ...r, ...patch } : r)) });
 	return h(
 		'div',
 		{ className: 'bf-stack bf-stack--tight' },
-		h('span', { className: 'bf-small', style: { fontWeight: 600 } }, 'Aussagen (Zeilen)'),
+		h('span', { className: 'bf-small', style: { fontWeight: 600 } }, numbers ? 'Zeilen mit je einer Zahl' : 'Aussagen (Zeilen)'),
 		rows.map((row, rowIndex) =>
 			h(
 				'div',
 				{ key: row.id, className: 'bf-option-row' },
 				h('input', { className: 'bf-input', value: row.label, placeholder: `Zeile ${rowIndex + 1}`, maxLength: 1000, onChange: (e) => setRow(row, { label: e.target.value }) }),
+				conditionNote(row),
+				numbers && !row.check ? bound(row, 'min', 'von') : null,
+				numbers && !row.check ? bound(row, 'max', 'bis') : null,
+				numbers && !row.check
+					? h('input', { className: 'bf-input bf-input--code', value: row.unit ?? '', maxLength: 50, placeholder: 'Einheit', 'aria-label': 'Einheit', onChange: (e) => setRow(row, { unit: e.target.value }) })
+					: null,
 				h('input', {
 					className: 'bf-input bf-input--variable',
 					value: row.variable ?? '',
@@ -448,7 +483,7 @@ function QuestionExport({ question, set }) {
 		h(
 			'div',
 			{ className: 'bf-grid' },
-			question.type === 'matrix'
+			question.type === 'matrix' || question.type === 'numbers'
 				? null
 				: h(
 						Field,
@@ -514,14 +549,20 @@ function QuestionEditor({ question, index, count, candidates, onChange, onMove, 
 		),
 		h(Field, { label: question.type === 'info' ? 'Überschrift' : 'Fragetext' }, h('input', { className: 'bf-input', value: question.label, maxLength: 1000, onChange: (e) => set({ label: e.target.value }) })),
 		h(Field, { label: question.type === 'info' ? 'Text' : 'Hilfetext (optional)' }, h('textarea', { className: 'bf-textarea', style: { minHeight: '60px' }, value: question.help, maxLength: 2000, onChange: (e) => set({ help: e.target.value }) })),
-		question.type === 'matrix' ? h(RowsEditor, { question, set }) : null,
+		type.answer === 'matrix' || type.answer === 'numbers' ? h(RowsEditor, { question, set }) : null,
 		type.options ? h(OptionsEditor, { question, set }) : null,
-		byCounsellor && question.type === 'multi'
+		byCounsellor && type.options && question.type !== 'matrix'
 			? h(
-					'label',
-					{ className: 'bf-check', title: 'Vorausgewählt werden die Antwortoptionen, deren Text der Name eines Tools ist (z. B. „Motivationswaage“). Die Beratung kann die Auswahl ändern.' },
-					h('input', { type: 'checkbox', checked: question.prefill === 'released-tools', onChange: (e) => set({ prefill: e.target.checked ? 'released-tools' : undefined }) }),
-					'Mit den Tools vorausfüllen, die die Person im Add-on Beratungstools bekommen hat'
+					Field,
+					{ label: 'Vorausfüllen mit', hint: 'Vorausgewählt wird die Antwortoption mit demselben Text, z. B. dem Namen des Themas oder Tools. Die Beratung kann die Auswahl ändern.' },
+					h(
+						'select',
+						{ className: 'bf-select', value: question.prefill ?? '', onChange: (e) => set({ prefill: e.target.value || undefined }) },
+						h('option', { value: '' }, 'nichts'),
+						Object.entries(PREFILLS)
+							.filter(([key]) => question.type === 'multi' || key !== 'released-tools')
+							.map(([key, label]) => h('option', { key, value: key }, label))
+					)
 				)
 			: null,
 		question.type === 'number' || question.type === 'slider' ? h(RangeEditor, { question, set }) : null,
@@ -755,7 +796,7 @@ function Editor({ api, notify, id, kind: newKind, onClose, onSaved }) {
 			'div',
 			{ className: 'bf-demo' },
 			h('div', { className: 'bf-demo__label' }, h('span', null, 'Vorschau – es wird nichts gespeichert.'), h(Button, { kind: 'outlined', onClick: () => setPreview(false) }, 'Zurück zum Editor')),
-			h(Runner, { definition: draft.definition, onSubmit: async () => ({}), onClose: () => setPreview(false) })
+			h(PreviewRunner, { definition: draft.definition, onClose: () => setPreview(false) })
 		);
 	}
 
@@ -875,6 +916,17 @@ function Results({ api, notify, id, onClose, onEdit }) {
 											h('div', { className: 'bf-small', style: { fontWeight: 600 } }, row.label),
 											h(Bars, { options: row.options, total: row.options.reduce((sum, option) => sum + option.count, 0) })
 										)
+									)
+								: null,
+							question.numberRows
+								? h(
+										'ul',
+										{ className: 'bf-texts' },
+										question.numberRows
+											.filter((row) => row.answered > 0)
+											.map((row) =>
+												h('li', { key: row.id }, row.check ? `${row.label}: ${row.answered}-mal` : `${row.label}: ${row.answered} Angaben, Minimum ${row.min}, Mittelwert ${row.mean}, Maximum ${row.max} ${row.unit}`)
+											)
 									)
 								: null,
 							(question.type === 'number' || question.type === 'slider') && question.answered

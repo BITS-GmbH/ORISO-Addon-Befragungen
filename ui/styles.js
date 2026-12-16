@@ -146,6 +146,13 @@ button.bf-item:hover { border-color: var(--bf-primary); background: var(--bf-pri
 .bf-matrix__row:last-child { border-bottom: 0; padding-bottom: 0; }
 .bf-matrix__label { font-size: 15px; }
 .bf-matrix__options { display: flex; flex-wrap: wrap; gap: 6px; }
+.bf-group { font-size: 14px; font-weight: 700; color: var(--bf-muted); margin-top: 10px; }
+.bf-group:first-child { margin-top: 0; }
+.bf-numbers { display: flex; flex-direction: column; gap: 8px; }
+.bf-numbers__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.bf-numbers__label { flex: 1 1 130px; }
+.bf-number { display: inline-flex; align-items: center; gap: 8px; min-width: 150px; }
+.bf-input--number { width: 88px; }
 .bf-choice--pill { align-items: center; padding: 6px 12px; border-radius: 999px; font-size: 14px; }
 .bf-choice--pill input { margin: 0; }
 .bf-slider input { width: 100%; accent-color: var(--bf-primary); }

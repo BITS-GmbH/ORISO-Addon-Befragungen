@@ -456,7 +456,7 @@ export const createApp = ({
 				definition,
 				profile,
 				releasedTools,
-				answers: prefillAnswers(definition, { releasedTools })
+				answers: prefillAnswers(definition, { releasedTools, profile })
 			});
 		}
 		if (path === '/api/case/assignments' && req.method === 'POST') {
