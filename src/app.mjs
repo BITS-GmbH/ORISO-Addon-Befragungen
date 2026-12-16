@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { CASE_APP, EDITOR_APP, PARTICIPATE_APP, TENANT_EDITOR_APP, manifest } from './manifest.mjs';
+import { BUILD, CASE_APP, EDITOR_APP, PARTICIPATE_APP, TENANT_EDITOR_APP, manifest } from './manifest.mjs';
 import { profileOf } from './profile.mjs';
 import { hasRole } from './auth.mjs';
 import { KINDS } from './store.mjs';
@@ -749,8 +749,9 @@ export const createApp = ({
 			if (uiFile) {
 				const type = uiFile.path.endsWith('.svg') ? 'image/svg+xml' : 'text/javascript; charset=utf-8';
 				return send(res, 200, type, await readFile(uiFiles[uiFile.path]), {
-					// Below a build path a file never changes; the unversioned paths are for local tools.
-					'Cache-Control': uiFile.versioned ? 'public, max-age=31536000, immutable' : 'no-cache'
+					// Below its own build path a file never changes; the unversioned paths are for local tools.
+					// Another build's path (during a rollout) gets this build's files, which no cache may keep.
+					'Cache-Control': path.startsWith(`/ui/${BUILD}/`) ? 'public, max-age=31536000, immutable' : uiFile.versioned ? 'no-store' : 'no-cache'
 				});
 			}
 

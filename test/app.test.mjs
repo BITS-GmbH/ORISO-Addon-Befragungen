@@ -203,6 +203,9 @@ describe('public files', () => {
 		assert.equal(versioned.status, 200);
 		assert.match(versioned.headers.get('cache-control'), /immutable/);
 		assert.match(await versioned.text(), /export async function mount/);
+		const otherBuild = await fetch(`${base}/ui/0.1.0-other/entry.js`);
+		assert.equal(otherBuild.status, 200);
+		assert.equal(otherBuild.headers.get('cache-control'), 'no-store');
 		const editor = manifest.apps.find((app) => app.id === 'editor');
 		assert.equal((await fetch(`${base}${editor.icon}`)).headers.get('content-type'), 'image/svg+xml');
 		assert.notEqual((await fetch(`${base}/ui/x/%2e%2e/store.mjs`)).status, 200);
