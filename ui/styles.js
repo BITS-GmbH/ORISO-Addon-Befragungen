@@ -1,5 +1,6 @@
 // Styles of the add-on, scoped to `.bf`. Colours come from the host's Material 3 tokens (`--m3-*`,
-// set per Träger) with the DigiSucht colours as fallback.
+// set per Träger) with the DigiSucht colours as fallback. Buttons, notices and headings come from the
+// host's web kit where there is one; their `bf-` styles are for hosts without (ORISO-Admin).
 
 export const CSS = `
 .bf {
@@ -49,6 +50,15 @@ export const CSS = `
 .bf-small { font-size: 13px; }
 .bf-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* The kit's buttons are at least 200px wide, too much for side panels and text buttons. */
+.bf .button__item { min-width: 120px; }
+.bf .button__tertiary, .bf .button__link { min-width: 0; }
+.bf .button__link { height: auto; min-height: 32px; padding: 0 8px; }
+.bf .button__link svg { margin-right: 0; }
+.bf .button__wrapper { flex: none; max-width: 100%; }
+.bf-btn-content { display: inline-flex; white-space: nowrap; vertical-align: middle; align-items: center; justify-content: center; gap: 8px; }
+.bf-btn-content svg { width: 18px; height: 18px; }
+
 .bf-btn {
 	display: inline-flex; align-items: center; justify-content: center; gap: 8px;
 	min-height: 40px; padding: 8px 20px; border-radius: 999px;
@@ -76,8 +86,11 @@ export const CSS = `
 	outline: 3px solid color-mix(in srgb, var(--bf-primary) 45%, transparent); outline-offset: 2px;
 }
 
+/* The kit centres a text shorter than the notice. */
+.bf .notice__text { align-self: stretch; }
 .bf-notice { display: flex; gap: 10px; align-items: flex-start; padding: 12px 16px; border-radius: 12px; background: var(--bf-primary-soft); }
 .bf-notice svg { color: var(--bf-primary); margin-top: 2px; }
+.bf-notice__title { font-weight: 700; }
 .bf-notice--error { background: color-mix(in srgb, var(--bf-error) 10%, var(--bf-surface)); }
 .bf-notice--error svg { color: var(--bf-error); }
 .bf-notice--warning { background: color-mix(in srgb, #f0b400 16%, var(--bf-surface)); }
@@ -194,6 +207,8 @@ button.bf-item:hover { border-color: var(--bf-primary); background: var(--bf-pri
 .bf-texts li { padding: 6px 10px; background: var(--bf-surface-low); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 @container (max-width: 560px) {
+	li.bf-item { flex-wrap: wrap; gap: 10px; }
+	li.bf-item > .bf-grow { flex-basis: 100%; }
 	.bf-card { padding: 16px; }
 	.bf-bar { grid-template-columns: 1fr auto; }
 	.bf-bar__track { grid-column: 1 / -1; grid-row: 2; }

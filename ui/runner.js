@@ -1,7 +1,7 @@
 // Filling in a questionnaire page by page: conditions, back and next, saving drafts on the way,
 // a review before sending. Also the read-only list of answers.
 import { cleanAnswers, formatAnswer, isAnswerable, missingRequired, otherKey, questionsOf, visibility } from './survey.mjs';
-import { Button, Fragment, Notice, cx, h, icon, tx, useEffect, useMemo, useRef, useState } from './common.js';
+import { Button, Card, Fragment, Notice, Title, cx, h, icon, tx, useEffect, useMemo, useRef, useState } from './common.js';
 
 const SAVE_DELAY_MS = 800;
 
@@ -436,7 +436,7 @@ export function Runner({ definition, initialAnswers = {}, initialPage = 0, infor
 
 	const progress = step === 'review' || step === 'done' ? 100 : step === 'intro' ? 0 : Math.round((position / shown.pages.length) * 100);
 	const counsellorNote = sharedWith
-		? h(Notice, null, sharedWith)
+		? h(Notice, { title: 'Wer sieht die Antworten?' }, sharedWith)
 		: null;
 
 	let body;
@@ -464,8 +464,8 @@ export function Runner({ definition, initialAnswers = {}, initialPage = 0, infor
 				h('div', { className: 'bf-overline' }, `Seite ${position + 1} von ${shown.pages.length}`),
 				h(SaveState, { state: saveState })
 			),
-			page.title ? h('h3', { className: 'bf-subtitle' }, page.title) : null,
-			missing.size > 0 ? h(Notice, { kind: 'error' }, 'Bitte beantworten Sie die markierten Fragen.') : null,
+			page.title ? h(Title, { level: 3 }, page.title) : null,
+			missing.size > 0 ? h(Notice, { kind: 'error', title: tx(informal, 'Bitte beantworten Sie die markierten Fragen.', 'Bitte beantworte die markierten Fragen.') }) : null,
 			page.questions
 				.filter((question) => shown.questions.has(question.id))
 				.map((question) =>
@@ -490,7 +490,7 @@ export function Runner({ definition, initialAnswers = {}, initialPage = 0, infor
 		body = h(
 			'div',
 			{ className: 'bf-stack' },
-			h('h3', { className: 'bf-subtitle' }, tx(informal, 'Ihre Antworten im Überblick', 'Deine Antworten im Überblick')),
+			h(Title, { level: 3 }, tx(informal, 'Ihre Antworten im Überblick', 'Deine Antworten im Überblick')),
 			h('p', { className: 'bf-muted' }, tx(
 				informal,
 				'Bitte prüfen Sie Ihre Angaben. Nach dem Absenden können Sie sie nicht mehr ändern.',
@@ -498,7 +498,7 @@ export function Runner({ definition, initialAnswers = {}, initialPage = 0, infor
 			)),
 			h(AnswerList, { definition, answers, client: true }),
 			counsellorNote,
-			error ? h(Notice, { kind: 'error' }, error) : null,
+			error ? h(Notice, { kind: 'error', title: error }) : null,
 			h(
 				'div',
 				{ className: 'bf-nav' },
@@ -510,22 +510,23 @@ export function Runner({ definition, initialAnswers = {}, initialPage = 0, infor
 		body = h(
 			'div',
 			{ className: 'bf-stack' },
-			h(Notice, null, tx(informal, 'Vielen Dank! Ihre Antworten wurden gesendet.', 'Vielen Dank! Deine Antworten wurden gesendet.')),
+			h(Notice, { kind: 'success', title: 'Vielen Dank!' }, tx(informal, 'Ihre Antworten wurden gesendet.', 'Deine Antworten wurden gesendet.')),
 			definition.outro ? h('p', { className: 'bf-pre' }, definition.outro) : null,
 			onClose ? h('div', { className: 'bf-row' }, h(Button, { kind: 'outlined', iconName: 'back', onClick: onClose }, 'Zur Übersicht')) : null
 		);
 	}
 
-	return h(
-		'div',
-		{ className: 'bf-card bf-stack', ref: top },
+	const card = h(
+		Card,
+		{ className: 'bf-stack' },
 		h(
 			'div',
 			{ className: 'bf-row bf-row--between' },
-			h('h2', { className: 'bf-title bf-grow' }, definition.title),
+			h('div', { className: 'bf-grow' }, h(Title, null, definition.title)),
 			onClose && step !== 'done' ? h(Button, { kind: 'text', iconName: 'back', onClick: onClose }, 'Übersicht') : null
 		),
 		h('div', { className: 'bf-progress', role: 'progressbar', 'aria-valuenow': progress, 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('span', { style: { width: `${progress}%` } })),
 		body
 	);
+	return h('div', { ref: top }, card);
 }

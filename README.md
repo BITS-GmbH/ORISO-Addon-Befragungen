@@ -126,7 +126,10 @@ Two uses, agreed with delphi on 2026-12-08:
   at start, under a named lock (same scheme as the Beratungstools add-on).
 - UI: `ui/entry.js` routes by slot to `participant.js`, `case.js`, `admin.js`; `runner.js` fills
   in a questionnaire and lists answers. No build step, React from the host
-  (`globalThis.__ORISO_ADDON_SHARED__`), colours from the Träger's `--m3-*` tokens.
+  (`globalThis.__ORISO_ADDON_SHARED__`), colours from the Träger's `--m3-*` tokens. Buttons,
+  notices, headings, cards and the spinner are the host's web kit (`kit` on the same global,
+  Storybook "Add-ons/Web kit"), wrapped in `common.js`; without a kit (ORISO-Admin, older hosts,
+  the local preview) the wrappers use the add-on's own styles. Input fields are still our own.
 
 ## Open
 

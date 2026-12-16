@@ -1,6 +1,8 @@
-// Shared helpers of the UI. React comes from the host on globalThis.__ORISO_ADDON_SHARED__.
+// Shared helpers of the UI. React comes from the host on globalThis.__ORISO_ADDON_SHARED__, and in
+// the web app the component kit (ADR-034, Storybook "Add-ons/Web kit"). ORISO-Admin has no kit yet:
+// there, and on older hosts, the components below fall back to the add-on's own look.
 
-export const { react: React, reactDomClient } = globalThis.__ORISO_ADDON_SHARED__;
+export const { react: React, reactDomClient, kit } = globalThis.__ORISO_ADDON_SHARED__;
 export const h = React.createElement;
 export const { Fragment, useCallback, useEffect, useMemo, useRef, useState } = React;
 
@@ -109,7 +111,18 @@ export const useAppPath = ({ location, navigateApp, params }, fromParams) => {
 /** A path segment holding an id; null when it is not one (the path is untrusted input). */
 export const idSegment = (value) => (typeof value === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(value) ? value : null);
 
-export function Button({ kind = 'filled', iconName, children, className, ...rest }) {
+/** The kit's variant per kind; kinds without one ("danger", admin only) keep the own button. */
+const KIT_VARIANT = { filled: 'primary', outlined: 'secondary', text: 'link' };
+
+/** `compact`: the small outlined button for rows of a list. */
+export function Button({ kind = 'filled', compact = false, iconName, children, className, ...rest }) {
+	if (kit && KIT_VARIANT[kind]) {
+		return h(
+			kit.Button,
+			{ variant: compact ? 'tertiary' : KIT_VARIANT[kind], ...rest },
+			h('span', { className: 'bf-btn-content' }, iconName ? icon(iconName) : null, h('span', null, children))
+		);
+	}
 	return h(
 		'button',
 		{ type: 'button', className: cx('bf-btn', `bf-btn--${kind}`, className), ...rest },
@@ -122,12 +135,33 @@ export function IconButton({ iconName, label, ...rest }) {
 	return h('button', { type: 'button', className: 'bf-icon-btn', 'aria-label': label, title: label, ...rest }, icon(iconName));
 }
 
-export function Notice({ kind = 'info', children }) {
-	return h('div', { className: cx('bf-notice', `bf-notice--${kind}`), role: kind === 'error' ? 'alert' : 'status' }, icon('info'), h('div', null, children));
+/** `title` is the message in short; `children` the longer text, if any. */
+export function Notice({ kind = 'info', title, children }) {
+	if (kit) {
+		return h('div', { role: kind === 'error' ? 'alert' : 'status' }, h(kit.Notice, { type: kind, title }, children));
+	}
+	return h('div', { className: cx('bf-notice', `bf-notice--${kind}`), role: kind === 'error' ? 'alert' : 'status' }, icon('info'), h('div', null, title ? h('div', { className: children ? 'bf-notice__title' : undefined }, title) : null, children));
 }
 
 export function Loading() {
+	if (kit) {
+		return h(kit.Spinner);
+	}
 	return h('div', { className: 'bf-loading', role: 'status' }, h('span', { className: 'bf-spinner' }), 'Wird geladen …');
+}
+
+/** A surface. The kit's card brings no padding or background of its own, so `bf-card` stays inside. */
+export function Card({ className, children }) {
+	const content = h('div', { className: cx('bf-card', className) }, children);
+	return kit ? h(kit.Card, null, content) : content;
+}
+
+/** The heading of a view (level 2) or of a part of it (level 3). */
+export function Title({ level = 2, children }) {
+	if (kit) {
+		return h(kit.Headline, { level, styleLevel: level === 2 ? 3 : 4 }, String(children ?? ''));
+	}
+	return h(`h${level}`, { className: level === 2 ? 'bf-title' : 'bf-subtitle' }, children);
 }
 
 export const STATUS_LABEL = {

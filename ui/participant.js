@@ -3,9 +3,11 @@
 import { AnswerList, Runner } from './runner.js';
 import {
 	Button,
+	Card,
 	Loading,
 	Notice,
 	StatusChip,
+	Title,
 	formatDate,
 	h,
 	icon,
@@ -52,7 +54,7 @@ function ItemList({ items, informal, onOpen }) {
 		{ className: 'bf-stack' },
 		pending.length > 0
 			? h('ul', { className: 'bf-list' }, pending.map(row))
-			: h(Notice, null, tx(informal, 'Zurzeit gibt es keine offenen Befragungen für Sie.', 'Zurzeit gibt es keine offenen Befragungen für dich.')),
+			: h(Notice, { title: tx(informal, 'Zurzeit gibt es keine offenen Befragungen für Sie.', 'Zurzeit gibt es keine offenen Befragungen für dich.') }),
 		done.length > 0 ? h('div', { className: 'bf-overline' }, 'Erledigt') : null,
 		done.length > 0 ? h('ul', { className: 'bf-list' }, done.map(row)) : null
 	);
@@ -92,19 +94,19 @@ function Item({ api, itemKey, informal, notify, onClose }) {
 		return h(Loading);
 	}
 	if (state.error || !state.data) {
-		return h('div', { className: 'bf-stack' }, h(Notice, { kind: 'error' }, 'Der Fragebogen konnte nicht geladen werden.'), h(Button, { kind: 'outlined', iconName: 'back', onClick: onClose }, 'Zurück'));
+		return h('div', { className: 'bf-stack' }, h(Notice, { kind: 'error', title: 'Der Fragebogen konnte nicht geladen werden.' }), h(Button, { kind: 'outlined', iconName: 'back', onClick: onClose }, 'Zurück'));
 	}
 	const data = state.data;
 	if (!data.editable) {
 		return h(
-			'div',
-			{ className: 'bf-card bf-stack' },
-			h('div', { className: 'bf-row bf-row--between' }, h('h2', { className: 'bf-title bf-grow' }, data.definition.title), h(Button, { kind: 'text', iconName: 'back', onClick: onClose }, 'Übersicht')),
+			Card,
+			{ className: 'bf-stack' },
+			h('div', { className: 'bf-row bf-row--between' }, h('div', { className: 'bf-grow' }, h(Title, null, data.definition.title)), h(Button, { kind: 'text', iconName: 'back', onClick: onClose }, 'Übersicht')),
 			data.status === 'declined'
-				? h(Notice, null, tx(informal, 'Sie haben an dieser Befragung nicht teilgenommen.', 'Du hast an dieser Befragung nicht teilgenommen.'))
+				? h(Notice, { title: tx(informal, 'Sie haben an dieser Befragung nicht teilgenommen.', 'Du hast an dieser Befragung nicht teilgenommen.') })
 				: h('p', { className: 'bf-muted' }, data.submittedAt ? `Gesendet am ${formatDate(data.submittedAt, true)}` : 'Diese Befragung ist beendet.'),
 			// After sending, the closing text of the questionnaire, e.g. who to ask about it.
-			data.status === 'submitted' && data.definition.outro ? h(Notice, null, h('span', { className: 'bf-pre' }, data.definition.outro)) : null,
+			data.status === 'submitted' && data.definition.outro ? h(Notice, { title: 'Hinweis' }, h('span', { className: 'bf-pre' }, data.definition.outro)) : null,
 			data.status === 'submitted' ? h(AnswerList, { definition: data.definition, answers: data.answers, client: true }) : null
 		);
 	}
@@ -136,12 +138,12 @@ function Overview({ api, informal, onOpen }) {
 	return h(
 		'div',
 		{ className: 'bf-stack' },
-		h('div', null, h('h2', { className: 'bf-title' }, 'Befragungen'), h('p', { className: 'bf-muted' }, tx(
+		h('div', null, h(Title, null, 'Befragungen'), h('p', { className: 'bf-muted' }, tx(
 			informal,
 			'Hier finden Sie Fragebögen Ihrer Beratung und Befragungen zur Verbesserung des Angebots.',
 			'Hier findest du Fragebögen deiner Beratung und Befragungen zur Verbesserung des Angebots.'
 		))),
-		list.loading ? h(Loading) : list.error ? h(Notice, { kind: 'error' }, 'Die Befragungen konnten nicht geladen werden.') : h(ItemList, { items: list.data.items, informal, onOpen: (item) => onOpen(item.key) })
+		list.loading ? h(Loading) : list.error ? h(Notice, { kind: 'error', title: 'Die Befragungen konnten nicht geladen werden.' }) : h(ItemList, { items: list.data.items, informal, onOpen: (item) => onOpen(item.key) })
 	);
 }
 

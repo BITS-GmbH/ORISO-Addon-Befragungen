@@ -2,7 +2,7 @@
 // questionnaires the global admins provide (with what the counsellor fills in at the release),
 // follow its state, remind the client once, read the submitted answers.
 import { AnswerList, QuestionForm, Runner } from './runner.js';
-import { Button, Loading, Notice, StatusChip, formatDate, h, idSegment, requestJson, tell, useAppPath, useJson, useState } from './common.js';
+import { Button, Card, Loading, Notice, StatusChip, Title, formatDate, h, idSegment, requestJson, tell, tx, useAppPath, useJson, useState } from './common.js';
 
 /** The view at a path: '' (overview), `answers/<release>`, `preview/<q>` or `release/<q>`. */
 const viewOf = (path) => {
@@ -20,19 +20,19 @@ const RELATION_LABEL = {
 const relationOf = (profile) => (profile?.counsellingRelation ? (RELATION_LABEL[profile.counsellingRelation] ?? profile.counsellingRelation) : null);
 
 /** The counsellor's part of a release: their questions, the registration as a hint, then release. */
-function ReleaseForm({ api, id, onClose, onReleased }) {
+function ReleaseForm({ api, id, informal, onClose, onReleased }) {
 	const [state] = useJson(api, `/case/release/${id}`);
 	if (state.loading) {
 		return h(Loading);
 	}
 	if (state.error || !state.data) {
-		return h(Notice, { kind: 'error' }, 'Die Freigabe konnte nicht geladen werden.');
+		return h(Notice, { kind: 'error', title: 'Die Freigabe konnte nicht geladen werden.' });
 	}
-	return h(ReleaseAnswers, { api, id, data: state.data, onClose, onReleased });
+	return h(ReleaseAnswers, { api, id, informal, data: state.data, onClose, onReleased });
 }
 
 /** The form itself, started with what could be filled in before (e.g. the tools a client had). */
-function ReleaseAnswers({ api, id, data, onClose, onReleased }) {
+function ReleaseAnswers({ api, id, informal, data, onClose, onReleased }) {
 	const [answers, setAnswers] = useState(data.answers ?? {});
 	const [missing, setMissing] = useState(new Set());
 	const [sending, setSending] = useState(false);
@@ -64,31 +64,33 @@ function ReleaseAnswers({ api, id, data, onClose, onReleased }) {
 		} catch (problem) {
 			if (problem.body?.missing) {
 				setMissing(new Set(problem.body.missing));
+				setError(tx(informal, 'Bitte beantworten Sie alle Pflichtfragen der Freigabe.', 'Bitte beantworte alle Pflichtfragen der Freigabe.'));
+			} else {
+				setError(problem.message);
 			}
-			setError(problem.message);
 		} finally {
 			setSending(false);
 		}
 	};
 	return h(
-		'div',
-		{ className: 'bf-card bf-stack' },
+		Card,
+		{ className: 'bf-stack' },
 		h(
 			'div',
 			{ className: 'bf-row bf-row--between' },
-			h('div', { className: 'bf-grow' }, h('h2', { className: 'bf-title' }, title), h('p', { className: 'bf-small bf-muted' }, 'Diese Angaben machen Sie bei der Freigabe. Die ratsuchende Person sieht sie nicht; sie steuern, welche Fragen sie bekommt.')),
+			h('div', { className: 'bf-grow' }, h(Title, null, title), h('p', { className: 'bf-small bf-muted' }, `${tx(informal, 'Diese Angaben machen Sie bei der Freigabe.', 'Diese Angaben machst du bei der Freigabe.')} Die ratsuchende Person sieht sie nicht; sie steuern, welche Fragen sie bekommt.`)),
 			h(Button, { kind: 'text', iconName: 'back', onClick: onClose }, 'Übersicht')
 		),
-		relation ? h(Notice, null, `Laut Registrierung sucht die Person Beratung ${relation}.`) : null,
+		relation ? h(Notice, { title: 'Aus der Registrierung' }, `Die Person sucht Beratung ${relation}.`) : null,
 		releasedTools?.length
 			? h(
 					Notice,
-					null,
-					`Im Add-on Beratungstools bekommen: ${releasedTools.map((tool) => (tool.withdrawnAt ? `${tool.title} (zurückgenommen)` : tool.title)).join(', ')}. Passende Antworten sind vorausgewählt.`
+					{ title: 'Im Add-on Beratungstools bekommen' },
+					`${releasedTools.map((tool) => (tool.withdrawnAt ? `${tool.title} (zurückgenommen)` : tool.title)).join(', ')}. Passende Antworten sind vorausgewählt.`
 				)
 			: null,
 		h(QuestionForm, { definition, answers, onChange: change, missing, disabled: sending }),
-		error ? h(Notice, { kind: 'error' }, error) : null,
+		error ? h(Notice, { kind: 'error', title: error }) : null,
 		h('div', { className: 'bf-row' }, h(Button, { iconName: 'send', disabled: sending, onClick: release }, 'Freigeben'), h(Button, { kind: 'text', onClick: onClose }, 'Abbrechen'))
 	);
 }
@@ -99,32 +101,32 @@ function Answers({ api, id, onClose }) {
 		return h(Loading);
 	}
 	if (state.error || !state.data) {
-		return h(Notice, { kind: 'error' }, 'Die Antworten konnten nicht geladen werden.');
+		return h(Notice, { kind: 'error', title: 'Die Antworten konnten nicht geladen werden.' });
 	}
 	const data = state.data;
 	return h(
-		'div',
-		{ className: 'bf-card bf-stack' },
+		Card,
+		{ className: 'bf-stack' },
 		h(
 			'div',
 			{ className: 'bf-row bf-row--between' },
-			h('div', { className: 'bf-grow' }, h('h2', { className: 'bf-title' }, data.title), h('p', { className: 'bf-small bf-muted' }, `Freigegeben am ${formatDate(data.releasedAt)}`, data.submittedAt ? ` · ausgefüllt am ${formatDate(data.submittedAt, true)}` : '')),
+			h('div', { className: 'bf-grow' }, h(Title, null, data.title), h('p', { className: 'bf-small bf-muted' }, `Freigegeben am ${formatDate(data.releasedAt)}`, data.submittedAt ? ` · ausgefüllt am ${formatDate(data.submittedAt, true)}` : '')),
 			h(Button, { kind: 'text', iconName: 'back', onClick: onClose }, 'Übersicht')
 		),
 		data.answers
 			? h(AnswerList, { definition: data.definition, answers: data.answers })
-			: h(Notice, null, 'Die Antworten sind sichtbar, sobald die ratsuchende Person den Fragebogen abgeschickt hat.')
+			: h(Notice, { title: 'Noch nicht abgeschickt' }, 'Die Antworten sind sichtbar, sobald die ratsuchende Person den Fragebogen abgeschickt hat.')
 	);
 }
 
-function Preview({ api, id, onClose }) {
+function Preview({ api, id, informal, onClose }) {
 	const [state] = useJson(api, `/case/preview/${id}`);
 	const [run, setRun] = useState(0);
 	if (state.loading) {
 		return h(Loading);
 	}
 	if (state.error || !state.data) {
-		return h(Notice, { kind: 'error' }, 'Die Vorschau konnte nicht geladen werden.');
+		return h(Notice, { kind: 'error', title: 'Die Vorschau konnte nicht geladen werden.' });
 	}
 	return h(
 		'div',
@@ -135,7 +137,7 @@ function Preview({ api, id, onClose }) {
 			h('span', null, 'Vorschau – so sieht die ratsuchende Person den Fragebogen. Es wird nichts gespeichert.'),
 			h('span', { className: 'bf-row' }, h(Button, { kind: 'text', iconName: 'back', onClick: () => setRun(run + 1) }, 'Neu starten'), h(Button, { kind: 'outlined', onClick: onClose }, 'Vorschau schließen'))
 		),
-		h(Runner, { key: run, definition: state.data.definition, onSubmit: async () => ({}), onClose })
+		h(Runner, { key: run, definition: state.data.definition, informal, onSubmit: async () => ({}), onClose })
 	);
 }
 
@@ -144,7 +146,7 @@ function Preview({ api, id, onClose }) {
  * "questionnaire completed" notification (param `assignment`) opens the answers.
  */
 export function CaseView(props) {
-	const { api, notify, slot } = props;
+	const { api, informal, notify, slot } = props;
 	const [path, go] = useAppPath(props, (params) => (idSegment(params.assignment) ? `answers/${params.assignment}` : null));
 	const view = viewOf(path);
 	const setView = (next) => go(next ? `${next.type}/${next.id}` : '');
@@ -170,12 +172,13 @@ export function CaseView(props) {
 		return h('div', { className: 'bf-stack' }, h(Answers, { api, id: view.id, onClose: () => setView(null) }));
 	}
 	if (view?.type === 'preview') {
-		return h(Preview, { api, id: view.id, onClose: () => setView(null) });
+		return h(Preview, { api, id: view.id, informal, onClose: () => setView(null) });
 	}
 	if (view?.type === 'release') {
 		return h(ReleaseForm, {
 			api,
 			id: view.id,
+			informal,
 			onClose: () => setView(null),
 			onReleased: (data) => {
 				setState({ loading: false, data, error: null });
@@ -188,7 +191,7 @@ export function CaseView(props) {
 		return h(Loading);
 	}
 	if (!state.data) {
-		return h(Notice, { kind: 'error' }, 'Die Befragungen konnten nicht geladen werden.');
+		return h(Notice, { kind: 'error', title: 'Die Befragungen konnten nicht geladen werden.' });
 	}
 	const { instruments, assignments } = state.data;
 	const open = new Set(assignments.filter((a) => a.status !== 'submitted' && !a.revokedAt).map((a) => a.questionnaireId));
@@ -220,6 +223,7 @@ export function CaseView(props) {
 										Button,
 										{
 											kind: 'outlined',
+											compact: true,
 											disabled: busy === `remind-${assignment.id}`,
 											onClick: () =>
 												act(`remind-${assignment.id}`, () => requestJson(api, `/case/assignments/${assignment.id}/remind`, 'POST'), 'Erinnerung verschickt')
@@ -229,7 +233,7 @@ export function CaseView(props) {
 								: null,
 							h(StatusChip, { status: assignment.status }),
 							assignment.status === 'submitted'
-								? h(Button, { kind: 'outlined', iconName: 'eye', onClick: () => setView({ type: 'answers', id: assignment.id }) }, 'Antworten')
+								? h(Button, { kind: 'outlined', compact: true, iconName: 'eye', onClick: () => setView({ type: 'answers', id: assignment.id }) }, 'Antworten')
 								: compact
 									? null
 									: h(
@@ -253,18 +257,22 @@ export function CaseView(props) {
 	return h(
 		'div',
 		{ className: 'bf-stack' },
-		h('div', null, h('h2', { className: 'bf-title' }, 'Befragungen'), h('p', { className: 'bf-muted' }, 'Geben Sie der ratsuchenden Person einen Fragebogen frei. Sie sehen die Antworten, sobald sie abgeschickt sind. Ist er nach 7 Tagen noch nicht ausgefüllt, können Sie einmal erinnern.')),
+		h('div', null, h(Title, null, 'Befragungen'), h('p', { className: 'bf-muted' }, tx(
+			informal,
+			'Geben Sie der ratsuchenden Person einen Fragebogen frei. Sie sehen die Antworten, sobald sie abgeschickt sind. Ist er nach 7 Tagen noch nicht ausgefüllt, können Sie einmal erinnern.',
+			'Gib der ratsuchenden Person einen Fragebogen frei. Du siehst die Antworten, sobald sie abgeschickt sind. Ist er nach 7 Tagen noch nicht ausgefüllt, kannst du einmal erinnern.'
+		))),
 		h('section', { className: 'bf-stack bf-stack--tight' }, h('div', { className: 'bf-overline' }, 'Freigegeben'), assignmentList),
 		h(
 			'section',
 			{ className: 'bf-stack bf-stack--tight' },
 			h('div', { className: 'bf-overline' }, 'Fragebogen freigeben'),
 			instruments.length === 0
-				? h(Notice, null, 'Es sind noch keine Fragebögen eingerichtet.')
+				? h(Notice, { title: 'Es sind noch keine Fragebögen eingerichtet.' })
 				: instruments.map((instrument) =>
 						h(
-							'div',
-							{ key: instrument.id, className: 'bf-card bf-card--compact bf-stack bf-stack--tight' },
+							Card,
+							{ key: instrument.id, className: 'bf-card--compact bf-stack bf-stack--tight' },
 							h('div', { className: 'bf-item__title' }, instrument.title),
 							instrument.description ? h('p', { className: 'bf-small bf-muted' }, instrument.description) : null,
 							h(
