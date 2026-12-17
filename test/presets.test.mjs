@@ -39,4 +39,24 @@ describe('presets', () => {
 		await seedPresets(store, PRESETS, (line) => log.push(line));
 		assert.equal((await store.active('instrument')).length, PRESETS.length - 1);
 	});
+
+	it('take a newer definition as a new revision unless an admin changed them', async () => {
+		const preset = (title) => ({ key: 'test-refresh', kind: 'instrument', definition: { ...PRESETS[1].definition, title } });
+		const log = [];
+		await seedPresets(store, [preset('Eins')], (line) => log.push(line));
+		const id = (await store.active('instrument')).find((questionnaire) => questionnaire.definition.title === 'Eins').id;
+
+		await seedPresets(store, [preset('Zwei')], (line) => log.push(line));
+		let current = await store.questionnaire(id);
+		assert.equal(current.definition.title, 'Zwei');
+		assert.equal(current.revision, 2);
+		await seedPresets(store, [preset('Zwei')], (line) => log.push(line));
+		assert.equal((await store.questionnaire(id)).revision, 2);
+
+		await store.updateQuestionnaire(id, { definition: { ...current.definition, title: 'Vom Admin' }, audience: {} });
+		await seedPresets(store, [preset('Drei')], (line) => log.push(line));
+		current = await store.questionnaire(id);
+		assert.equal(current.definition.title, 'Vom Admin');
+		assert.match(log.at(-1), /an admin changed it/);
+	});
 });

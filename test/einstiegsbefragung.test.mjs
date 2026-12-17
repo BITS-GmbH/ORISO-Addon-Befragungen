@@ -107,6 +107,9 @@ describe('Einstiegsbefragung', () => {
 		const row = exported(answers);
 		assert.deepEqual([row.alktag1, row.alktag2, row.alktag7], ['2', '1', '2']);
 		assert.deepEqual([row.alktag1bier_gr, row.alktag1wein, row.alktag2wein], ['2', '0', '0']);
+		// Grams of pure alcohol per day: 2 × 0.5 l beer at 4.8 Vol.-%; a day without drinking has the missing code.
+		assert.deepEqual([row.alktag1gramm, row.alktag2gramm, row.alktag7gramm], ['38.4', '0', '0']);
+		assert.equal(exported({ ...answers, alktag7_menge: { alktag7wein: 2, alktag7hoch: 1 } }).alktag7gramm, '23.7');
 		assert.equal(cleanAnswers(definition, { ...self, 'alktag.day': '2021-08-05' })['alktag.day'], undefined);
 	});
 

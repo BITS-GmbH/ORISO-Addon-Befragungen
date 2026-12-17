@@ -22,6 +22,9 @@ import { Button, Card, Fragment, Notice, Title, cx, h, icon, tx, useEffect, useM
 
 const SAVE_DELAY_MS = 800;
 
+/** The privacy policy of the platform: an in-app route of the ORISO frontend showing the Träger's text. */
+const PRIVACY_PATH = '/datenschutz';
+
 /** Today in the client's time zone, as YYYY-MM-DD. */
 const today = () => {
 	const now = new Date();
@@ -622,6 +625,9 @@ export function Runner({ definition, initialAnswers = {}, initialPage = 0, infor
 			{ className: 'bf-stack' },
 			definition.description ? h('p', { className: 'bf-muted' }, definition.description) : null,
 			definition.intro ? h('p', { className: 'bf-pre' }, definition.intro) : null,
+			definition.privacyLink
+				? h('p', null, h('a', { href: PRIVACY_PATH, target: '_blank', rel: 'noopener' }, 'Datenschutzerklärung'))
+				: null,
 			counsellorNote,
 			h(
 				'div',

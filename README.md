@@ -35,7 +35,11 @@ Two uses, agreed with delphi on 2026-12-08:
 - For statistics each question, matrix row and multiple-choice option can have a variable name,
   each option a code, a multiple choice its codes for selected / not selected, and the
   questionnaire missing-value codes per kind of answer, a file name and a separator.
-- A closing text (`outro`) is shown after sending.
+- A closing text (`outro`) is shown after sending. `privacyLink` shows a link to the platform's
+  privacy policy (`/datenschutz` of the ORISO frontend, the Träger's text) under the introduction.
+- Several numbers can add up to an extra export column (`total`): each row has a `weight`, the
+  column holds the sum of value × weight, rounded to one decimal (the grams of pure alcohol per
+  day in the *Einstiegsbefragung*).
 - Pages the counsellor fills in at the release (`byCounsellor`, questionnaires for counselling
   only): e.g. "the client ended the counselling early" or "counselling for the person affected or
   a relative". They lead the questionnaire, the client never sees them, and later questions and
@@ -74,7 +78,10 @@ Two uses, agreed with delphi on 2026-12-08:
     `GET /api/case/release/{questionnaire}` (the counsellor's pages and the client profile).
   - Global and Träger admins (`scope` in the list says which): `GET`/`POST /api/admin/questionnaires`, `GET`/`PUT`/`DELETE …/{id}`,
     `POST …/{id}/status` (`active`, `closed`), `GET …/{id}/results`, `GET …/{id}/export` (CSV; `?format=codes` for variables and codes).
-- Counsellors see answers only once submitted; a draft is the client's. A submitted questionnaire
+- Counsellors see answers only once submitted; a draft is the client's. With `shareIf` (editor:
+  "Einsicht der Beratung", e.g. a consent question at the end) they see them only when the client
+  chose that answer; otherwise the case shows "Keine Einsicht freigegeben" and the notification has
+  no answers button. The export holds them either way. A submitted questionnaire
   stays, an unfinished release can be withdrawn. The same questionnaire can be released again
   later (e.g. to repeat it). If the client has not sent it 7 days after the release, the
   counsellor can remind them once (button "Erinnern": important notification with the same
@@ -106,20 +113,32 @@ Two uses, agreed with delphi on 2026-12-08:
   `answers/<release>`, `preview/<questionnaire>`) keep their view in the browser URL and history
   when the host passes `location` and `navigateApp`; notification params open the view and become a
   path. Without them (older hosts, `consultant.asker-profile`, ORISO-Admin) the view is kept in state.
-- Export: CSV (UTF-8 BOM), one row per submitted response with role, Träger, agencies, user id,
+- Export: CSV, UTF-8 with BOM, or Windows-1252 ("ANSI", `?encoding=windows-1252`, choice next to
+  the download buttons; characters it cannot hold become `?`), one row per submitted **or begun**
+  response (`status` submitted / draft; delphi wants begun ones too, the participants are told so)
+  with release, start and submit dates, role, Träger, agencies, user id,
   release id and, for clients, the registration data (consulting type, topic, topic id, postcode,
   age and Bundesland codes, age, gender, relation; coded: `consulting_type`, `topic`, `topic_id`,
   `postcode`, `age_code`, `state_code`, `age_years`, `gender`, `counselling_relation`). Two forms: with question and answer texts (semicolons, for Excel), or with variable
   names and codes (`?format=codes`): one column per single choice (option code, its free text in
   an own column), per multiple-choice option (selected / not selected code, or its free text), per
   matrix row (code of the column) and per other question; not shown or not answered gives the
-  missing code. File name and separator as set in the questionnaire. **Not anonymised yet**: delphi
-  decides what the export may contain. Free text that could start a formula is prefixed with `'`.
+  missing code. File name and separator as set in the questionnaire. As delphi decided on
+  2026-12-17: all registration data and the user id (to link a client's questionnaires, e.g.
+  *Einstiegsbefragung* and *Nachbefragung*), but no user name or e-mail address (the add-on keeps
+  neither). A begun response has the registration data from its
+  first save. Free text that could start a formula is prefixed with `'`.
 - Presets (`src/presets`): questionnaires the add-on brings along are created and published once
   at start (table `presets`); admins change or close them like any other, a deleted one does not
-  come back, and a later change of the file does not reach an already created one. Now: the
-  DigiSucht *Elternfragebogen* and *Einstiegsbefragung* with the variable names and codes of
-  delphi's specification; decisions where it leaves something open are marked "Decision" in the file.
+  come back. A later change of the file updates the preset at start as a new revision, as long
+  as no admin changed it (table `presets` keeps the definition it was last seeded with). Now: the
+  DigiSucht *Elternfragebogen*, *Einstiegsbefragung* and *Nachbefragung (t1)* with the variable
+  names and codes of delphi's specification; decisions where it leaves something open are marked
+  "Decision" in the file. The *Nachbefragung* shows the counsellor its answers only with the
+  client's consent (`einwilligung_datenweitergabe`, `shareIf`); the counsellor states at the release
+  whether the counselling was ended early, for whom it was, the problem areas (prefilled with the
+  registration topic) and the tools given (prefilled from Beratungstools), which steer the client's
+  questions.
 - For the *Einstiegsbefragung* the model also knows: several numbers in one question (`numbers`),
   options and rows with their own condition (one row per substance chosen before), groups,
   conditions of which one is enough (`{ any: [...] }`), numbered export variables (`slots`:
@@ -150,19 +169,16 @@ Two uses, agreed with delphi on 2026-12-08:
   trigger (scheduled notification). Until then the counsellor sends the one reminder by hand.
 - **E-mail with delphi's own text and link**: for add-on notifications UserService sends only a
   neutral text with the login link, never the add-on's text.
-- **Anonymisation of the export** and which metadata it may hold: delphi.
 - **Agency admins** (tender: permission per admin level): global and Träger admins are done;
   agency admins would need evaluations limited to their agencies.
-- *Einstiegsbefragung*, to settle with delphi: the missing code of `dauer_angeho01`–`14` (9999
-  here, since 99 is a possible number of months), the assignment of `ktbegpg01`–`15` to the games,
-  what happens when a client answers `suizid` with yes, the link to the privacy policy, and whether
-  grams of pure alcohol are needed besides the numbers of drinks.
-- CSV "in ANSI format" (delphi's specification): the export is UTF-8 with BOM.
-- *Nachbefragung* from delphi: still needs the tools a client was given and consent for the
-  counsellor to see the answers. Ended early and affected person or relative are covered by the
-  counsellor's pages.
-- Exporting unfinished questionnaires, which delphi's specification asks for: the participants
-  are told their answers count once sent, so this needs a decision first.
+- *Einstiegsbefragung*, decided on 2026-12-17 and to confirm with delphi: missing code 9999 for
+  `dauer_angeho01`–`14`; `ktbegpg01`–`15` list only the games chosen before, numbered by game;
+  `suizid` is only stored for now; the privacy link is the platform's; grams of pure alcohol per
+  day as `alktag1gramm` … `alktag7gramm` (0.8 g/ml).
+- *Nachbefragung*, beyond the model: a closing text depending on an answer, question texts per
+  group, and the problem areas of the client's *Einstiegsbefragung* (the counsellor adds them by
+  hand). Invitation by e-mail, the second mail after 7 days and the invitation to t2 after 6
+  months need the core.
 
 ## Development
 

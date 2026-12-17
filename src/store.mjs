@@ -201,7 +201,12 @@ export const createStore = (pool) => {
 		async seedPreset({ key, kind, definition, at: when = new Date().toISOString() }) {
 			const id = newId();
 			const created = await transaction(async (db) => {
-				const marked = await db.query('INSERT IGNORE INTO presets (preset_key, questionnaire_id, seeded_at) VALUES (?, ?, ?)', [key, id, at(when)]);
+				const marked = await db.query('INSERT IGNORE INTO presets (preset_key, questionnaire_id, seeded_at, definition) VALUES (?, ?, ?, ?)', [
+					key,
+					id,
+					at(when),
+					JSON.stringify(definition)
+				]);
 				if (Number(marked.affectedRows) === 0) {
 					return false;
 				}
@@ -213,6 +218,37 @@ export const createStore = (pool) => {
 				return true;
 			});
 			return created ? questionnaire(id) : null;
+		},
+		/**
+		 * Brings a preset created before up to a newer definition of the add-on: a new revision, so
+		 * responses keep theirs. Only when no admin changed it since; a deleted one stays deleted.
+		 * Returns 'updated', 'changed by admin' or null (nothing to do).
+		 */
+		async refreshPreset({ key, definition, at: when = new Date().toISOString() }) {
+			const row = await one('SELECT questionnaire_id, definition FROM presets WHERE preset_key = ?', [key]);
+			const current = row && (await questionnaire(row.questionnaire_id));
+			if (!current) {
+				return null;
+			}
+			const seeded =
+				row.definition ?? (await one('SELECT definition FROM revisions WHERE questionnaire_id = ? AND revision = 1', [current.id]))?.definition;
+			const canonical = (text) => JSON.stringify(parse(text, null));
+			const next = JSON.stringify(definition);
+			if (canonical(seeded) === next) {
+				return null;
+			}
+			if (JSON.stringify(current.definition) !== canonical(seeded)) {
+				return 'changed by admin';
+			}
+			await this.updateQuestionnaire(current.id, {
+				definition,
+				audience: current.audience,
+				startsAt: current.startsAt,
+				endsAt: current.endsAt,
+				at: when
+			});
+			await pool.query('UPDATE presets SET definition = ? WHERE preset_key = ?', [next, key]);
+			return 'updated';
 		},
 		async setStatus(id, status, when = new Date().toISOString()) {
 			await pool.query('UPDATE questionnaires SET status = ?, updated_at = ? WHERE id = ?', [status, at(when), id]);
@@ -384,6 +420,18 @@ export const createStore = (pool) => {
 				]
 			);
 			return toResponse(await one('SELECT * FROM responses WHERE id = ?', [id]));
+		},
+		/**
+		 * The responses of the export: submitted ones and those begun but not sent (drafts), with
+		 * the date of the release for released questionnaires (`releasedAt`).
+		 */
+		async exportResponses(questionnaireId) {
+			const rows = await all(
+				`SELECT s.*, a.released_at FROM responses s LEFT JOIN assignments a ON a.id = s.assignment_id
+				WHERE s.questionnaire_id = ? AND s.status IN ('submitted', 'draft') ORDER BY s.started_at, s.id`,
+				[questionnaireId]
+			);
+			return rows.map((row) => ({ ...toResponse(row), releasedAt: iso(row.released_at) }));
 		},
 		async submittedResponses(questionnaireId) {
 			const rows = await all("SELECT * FROM responses WHERE questionnaire_id = ? AND status = 'submitted' ORDER BY submitted_at, id", [questionnaireId]);

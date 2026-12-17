@@ -13,11 +13,12 @@ import {
 	hasCounsellorPart,
 	missingRequired,
 	prefillAnswers,
+	sharedWithCounsellor,
 	summarize,
 	withReleaseAnswers
 } from './survey.mjs';
 import { cleanAudience, createParticipants, isRunning, matchesAudience, needsContext, roleOf } from './audience.mjs';
-import { exportFileName, toCodedCsv, toCsv } from './export.mjs';
+import { ENCODINGS, encodeCsv, exportFileName, toCodedCsv, toCsv } from './export.mjs';
 import {
 	closedAudit,
 	exportedAudit,
@@ -348,7 +349,8 @@ export const createApp = ({
 			const saved = await store.saveResponse(
 				item.response,
 				responseKey(claims, tenantId, item),
-				{ status: 'draft', answers, page, metadata: item.response?.metadata ?? {} },
+				// Registration data and agencies with the first save, so a begun questionnaire is complete in the export.
+				{ status: 'draft', answers, page, metadata: item.response ? item.response.metadata : await metadataFor(claims, item) },
 				nowIso()
 			);
 			return json(res, 200, { status: 'in_progress', answers: saved.answers, updatedAt: saved.updatedAt });
@@ -370,7 +372,9 @@ export const createApp = ({
 			if (host) {
 				await Promise.all([
 					host.audit(claims, submittedAudit(title)),
-					item.assignment ? host.notify(claims, submittedNotification(title, item.assignment.id)) : Promise.resolve(true)
+					item.assignment
+						? host.notify(claims, submittedNotification(title, item.assignment.id, sharedWithCounsellor(item.definition, answers)))
+						: Promise.resolve(true)
 				]);
 			}
 			return json(res, 200, { status: 'submitted', answers: saved.answers, submittedAt: saved.submittedAt });
@@ -398,8 +402,15 @@ export const createApp = ({
 		for (const assignment of await store.assignmentsOfAsker(tenantId, askerId)) {
 			const questionnaire = await store.questionnaire(assignment.questionnaireId);
 			if (questionnaire) {
+				// Whether the counsellor may read the answers of a submitted questionnaire (`shareIf`).
+				let shared = null;
+				if (assignment.response?.status === 'submitted') {
+					const response = await store.responseOfAssignment(assignment.id);
+					shared = sharedWithCounsellor(await store.definitionAt(questionnaire.id, response.revision), response.answers);
+				}
 				assignments.push({
 					id: assignment.id,
+					shared,
 					questionnaireId: questionnaire.id,
 					title: titleOf(questionnaire),
 					releasedAt: assignment.releasedAt,
@@ -531,15 +542,20 @@ export const createApp = ({
 			return json(res, 200, await caseState(tenantId, claims.askerId));
 		}
 		if (req.method === 'GET') {
-			const submitted = response?.status === 'submitted';
+			const sent = response?.status === 'submitted';
+			const definition = sent ? await store.definitionAt(questionnaire.id, response.revision) : null;
+			// The client may keep the answers from the counsellor (`shareIf`, e.g. no consent).
+			const shared = sent && sharedWithCounsellor(definition, response.answers);
+			const submitted = sent && shared;
 			return json(res, 200, {
+				shared: sent ? shared : null,
 				id: assignment.id,
 				title: titleOf(questionnaire),
 				status: itemStatus(response, assignment.openedAt),
 				releasedAt: assignment.releasedAt,
 				submittedAt: response?.submittedAt ?? null,
 				// Answers are read once submitted; a draft is the client's until they send it.
-				definition: submitted ? await store.definitionAt(questionnaire.id, response.revision) : null,
+				definition: submitted ? definition : null,
 				answers: submitted ? response.answers : null
 			});
 		}
@@ -696,13 +712,15 @@ export const createApp = ({
 		}
 		if (action === '/export' && req.method === 'GET') {
 			// ?format=codes: variable names and answer codes instead of question and answer texts.
+			// ?encoding=windows-1252: "ANSI" for old Excel and SPSS set-ups; UTF-8 with BOM otherwise.
 			const coded = query.get('format') === 'codes';
-			const responses = await store.submittedResponses(questionnaire.id);
+			const encoding = ENCODINGS[query.get('encoding')] ?? 'utf-8';
+			const responses = await store.exportResponses(questionnaire.id);
 			const content = { questionnaire, revisions: await store.revisions(questionnaire.id), responses };
 			const csv = coded ? toCodedCsv(content) : toCsv(content);
 			await host?.audit(claims, exportedAudit(titleOf(questionnaire), responses.length));
 			const name = exportFileName(questionnaire, coded, nowIso().slice(0, 10));
-			return send(res, 200, 'text/csv; charset=utf-8', csv, {
+			return send(res, 200, `text/csv; charset=${encoding}`, encodeCsv(csv, encoding), {
 				'Cache-Control': 'no-store',
 				'Content-Disposition': `attachment; filename="${name}"`
 			});

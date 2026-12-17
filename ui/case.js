@@ -115,7 +115,9 @@ function Answers({ api, id, onClose }) {
 		),
 		data.answers
 			? h(AnswerList, { definition: data.definition, answers: data.answers })
-			: h(Notice, { title: 'Noch nicht abgeschickt' }, 'Die Antworten sind sichtbar, sobald die ratsuchende Person den Fragebogen abgeschickt hat.')
+			: data.shared === false
+				? h(Notice, { title: 'Keine Einsicht' }, 'Die ratsuchende Person hat den Fragebogen abgeschickt, die Antworten aber nicht für die Beratung freigegeben.')
+				: h(Notice, { title: 'Noch nicht abgeschickt' }, 'Die Antworten sind sichtbar, sobald die ratsuchende Person den Fragebogen abgeschickt hat.')
 	);
 }
 
@@ -232,7 +234,9 @@ export function CaseView(props) {
 									)
 								: null,
 							h(StatusChip, { status: assignment.status }),
-							assignment.status === 'submitted'
+							assignment.status === 'submitted' && assignment.shared === false
+								? h('span', { className: 'bf-small bf-muted' }, 'Keine Einsicht freigegeben')
+								: assignment.status === 'submitted'
 								? h(Button, { kind: 'outlined', compact: true, iconName: 'eye', onClick: () => setView({ type: 'answers', id: assignment.id }) }, 'Antworten')
 								: compact
 									? null

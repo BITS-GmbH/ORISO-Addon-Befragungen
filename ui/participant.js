@@ -126,10 +126,21 @@ function Item({ api, itemKey, informal, notify, onClose }) {
 			}),
 		onDecline: data.kind === 'evaluation' ? decline : null,
 		onClose,
-		sharedWith:
-			data.kind === 'instrument'
-				? tx(informal, 'Ihre Beraterin / Ihr Berater sieht Ihre Antworten, sobald Sie sie absenden.', 'Deine Beraterin / dein Berater sieht deine Antworten, sobald du sie absendest.')
-				: tx(informal, 'Ihre Antworten werden zur Auswertung der Plattform verwendet.', 'Deine Antworten werden zur Auswertung der Plattform verwendet.')
+		// Begun questionnaires are part of the evaluation too (delphi), without name, user id or e-mail address.
+		sharedWith: [
+			data.kind !== 'instrument'
+				? null
+				: data.definition.shareIf
+					? tx(informal, 'Ihre Beraterin / Ihr Berater sieht Ihre Antworten nur, wenn Sie am Ende zustimmen.', 'Deine Beraterin / dein Berater sieht deine Antworten nur, wenn du am Ende zustimmst.')
+					: tx(informal, 'Ihre Beraterin / Ihr Berater sieht Ihre Antworten, sobald Sie sie absenden.', 'Deine Beraterin / dein Berater sieht deine Antworten, sobald du sie absendest.'),
+			tx(
+				informal,
+				'Für die Auswertung der Plattform werden Ihre Angaben ohne Namen und E-Mail-Adresse verwendet, auch wenn Sie den Fragebogen nur teilweise ausfüllen.',
+				'Für die Auswertung der Plattform werden deine Angaben ohne Namen und E-Mail-Adresse verwendet, auch wenn du den Fragebogen nur teilweise ausfüllst.'
+			)
+		]
+			.filter(Boolean)
+			.join(' ')
 	});
 }
 

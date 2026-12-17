@@ -407,6 +407,11 @@ export const cleanDefinition = (input, newId) => {
 							if (row.min !== null && row.max !== null && row.min > row.max) {
 								problems.push(`${where}: Der kleinste Wert ist größer als der größte.`);
 							}
+							// What one unit of this row counts in the sum of the question (`total`), e.g. grams of alcohol per drink.
+							const weight = optionalNumber(rowIn?.weight);
+							if (Number.isFinite(weight) && weight > 0) {
+								row.weight = weight;
+							}
 						}
 					}
 					return row;
@@ -422,6 +427,15 @@ export const cleanDefinition = (input, newId) => {
 				question.need = ['any', 'one'].includes(questionIn.need) ? questionIn.need : 'all';
 				if (questionIn.inMonths === true) {
 					question.inMonths = true;
+				}
+				// An extra export column with the sum of value × weight over the rows (e.g. grams of pure alcohol on a day).
+				if (questionIn.total && typeof questionIn.total === 'object') {
+					const totalVariable = variable(questionIn.total.variable, `${name}, Summe`);
+					if (!totalVariable || !question.rows.some((row) => row.weight)) {
+						problems.push(`${name}: Die Summe braucht einen Variablennamen und Zeilen mit Gewicht.`);
+					} else {
+						question.total = { variable: totalVariable, label: str(questionIn.total.label, LIMITS.option) };
+					}
 				}
 			}
 			if ((type === 'multi' || type === 'numbers') && questionIn.slots && typeof questionIn.slots === 'object') {
@@ -495,6 +509,9 @@ export const cleanDefinition = (input, newId) => {
 		problems.push('Der Dateiname des Exports darf nur Buchstaben, Ziffern, _ . und - enthalten.');
 	}
 	const missingIn = exportIn.missing && typeof exportIn.missing === 'object' ? exportIn.missing : {};
+	// Questionnaires for counselling: the counsellor reads the answers only when this holds, e.g.
+	// the client agreed in a last question. Without it the counsellor reads every submitted one.
+	const shareIf = input?.shareIf ? showIf(input.shareIf, 'Einsicht der Beratung') : null;
 	return {
 		definition: {
 			title: str(input?.title, LIMITS.title),
@@ -503,6 +520,9 @@ export const cleanDefinition = (input, newId) => {
 			outro: str(input?.outro, LIMITS.intro),
 			pages,
 			...(input?.numbered === true ? { numbered: true } : {}),
+			// A link to the platform's privacy policy after the introduction.
+			...(input?.privacyLink === true ? { privacyLink: true } : {}),
+			...(shareIf ? { shareIf } : {}),
 			export: {
 				fileName: /^[A-Za-z0-9_.-]*$/.test(fileName) ? fileName : '',
 				delimiter: exportIn.delimiter === ',' ? ',' : ';',
@@ -537,6 +557,10 @@ const matches = (showIf, answers, shown) => {
 	const test = (condition) => holds(condition, answers, shown);
 	return isAny(showIf) ? showIf.any.some(test) : conditionsOf(showIf).every(test);
 };
+
+/** Whether the counsellor may read these submitted answers (`shareIf` of the definition). */
+export const sharedWithCounsellor = (definition, answers) =>
+	!definition?.shareIf || matches(definition.shareIf, answers, visibility(definition, answers).questions);
 
 /** The options or rows of a question that are shown; `shown` are the ids of the shown questions. */
 export const shownOptions = (question, answers, shown) => question.options.filter((option) => matches(option.showIf, answers, shown));

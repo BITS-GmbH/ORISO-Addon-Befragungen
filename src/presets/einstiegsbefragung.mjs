@@ -140,8 +140,15 @@ const week = (prefix, label) => ({
 	})),
 	options: [option(`${prefix}_ja`, 'ja', 2), option(`${prefix}_nein`, 'nein', 1)]
 });
-/** The amounts of each day with consumption; `rows` as [end of the variable name, text]. */
-const amounts = (prefix, label, help, unit, max, rows) =>
+/**
+ * The amounts of each day with consumption; `rows` as [end of the variable name, text, weight].
+ * With `total` (end of a variable name) the export has one more column per day: the sum of
+ * amount × weight, e.g. `alktag1gramm` with the grams of pure alcohol.
+ */
+/** Grams of pure alcohol in a drink of `ml` millilitres with `percent` Vol.-%. */
+const grams = (ml, percent) => Math.round(ml * (percent / 100) * 0.8 * 100) / 100;
+
+const amounts = (prefix, label, help, unit, max, rows, total) =>
 	DAYS.map((day) => ({
 		id: `${prefix}${day}_menge`,
 		type: 'numbers',
@@ -150,7 +157,8 @@ const amounts = (prefix, label, help, unit, max, rows) =>
 		required: true,
 		need: 'any',
 		day: { question: prefix, daysAgo: 8 - day },
-		rows: rows.map(([suffix, text]) => ({ id: `${prefix}${day}${suffix}`, variable: `${prefix}${day}${suffix}`, label: text, unit, min: 1, max })),
+		rows: rows.map(([suffix, text, weight]) => ({ id: `${prefix}${day}${suffix}`, variable: `${prefix}${day}${suffix}`, label: text, unit, min: 1, max, ...(weight ? { weight } : {}) })),
+		...(total ? { total: { variable: `${prefix}${day}${total}`, label: 'Gramm Reinalkohol' } } : {}),
 		showIf: { question: prefix, row: `${prefix}${day}`, anyOf: [`${prefix}_ja`] }
 	}));
 
@@ -264,6 +272,8 @@ export const einstiegsbefragung = {
 		intro:
 			'Mit den folgenden Fragen möchten wir uns ein Bild über Ihre aktuelle Situation machen. Für eine individuelle Beratung sind diese Informationen sehr hilfreich. Ihr/e Berater/in kann Sie am besten unterstützen, wenn sie/er weiß, wie es Ihnen in unterschiedlichen Bereichen geht. Ihre Daten werden selbstverständlich vertraulich behandelt.',
 		outro: '',
+		// Agreed 2026-12-17: the specification's "[Link zur Datenschutzerklärung]" is the platform's privacy policy.
+		privacyLink: true,
 		numbered: true,
 		export: { fileName: 'digisucht_einstiegsbefragung', delimiter: ',', missing: { choice: '0', multi: '0', number: '0', text: '' } },
 		pages: [
@@ -416,15 +426,18 @@ export const einstiegsbefragung = {
 						'Bei Cocktails oder Longdrinks geben Sie die ungefähre Menge der einzelnen enthaltenen Spirituosen an. Wenn Sie eines der genannten Getränke nicht getrunken haben, müssen Sie nichts eintragen.',
 						'',
 						99,
+						// Grams of pure alcohol per drink: ml × Vol.-% × 0.8 g/ml (density of ethanol, rounded as usual).
 						[
-							['bier_kl', 'kleines Bier (0,2 l, ca. 4,8 Vol.-%)'],
-							['bier_mi', 'mittelgroßes Bier (0,33 l, ca. 4,8 Vol.-%)'],
-							['bier_gr', 'großes Bier (0,5 l, ca. 4,8 Vol.-%)'],
-							['biermix', 'Biermixgetränke (0,33 l, ca. 2,5 Vol.-%)'],
-							['wein', 'Glas Wein/Sekt (0,1 l, ca. 11 Vol.-%)'],
-							['lik', 'Glas Likör (4 cl, ca. 20 Vol.-%)'],
-							['hoch', 'Glas hochprozentiger Alkohol (2 cl, ca. 38 Vol.-%)']
-						]
+							['bier_kl', 'kleines Bier (0,2 l, ca. 4,8 Vol.-%)', grams(200, 4.8)],
+							['bier_mi', 'mittelgroßes Bier (0,33 l, ca. 4,8 Vol.-%)', grams(330, 4.8)],
+							['bier_gr', 'großes Bier (0,5 l, ca. 4,8 Vol.-%)', grams(500, 4.8)],
+							['biermix', 'Biermixgetränke (0,33 l, ca. 2,5 Vol.-%)', grams(330, 2.5)],
+							['wein', 'Glas Wein/Sekt (0,1 l, ca. 11 Vol.-%)', grams(100, 11)],
+							['lik', 'Glas Likör (4 cl, ca. 20 Vol.-%)', grams(40, 20)],
+							['hoch', 'Glas hochprozentiger Alkohol (2 cl, ca. 38 Vol.-%)', grams(20, 38)]
+						],
+						// Decision (agreed 2026-12-17, still to confirm with delphi): the specification asks for grams per day but names no variable; alktag1gramm … alktag7gramm.
+						'gramm'
 					)
 				]
 			},
@@ -518,7 +531,7 @@ export const einstiegsbefragung = {
 						'Mit welchen der folgenden Glücksspielformen hatten Sie jemals in Ihrem Leben Probleme?',
 						GAMES.map(({ group, label, slot, code }) => option(`gslz${slot}`, label, code, { group, variable: `gslz${slot}` }))
 					),
-					// Decision: ktbegpg07 belongs to gslz07, as both have the same 15 fixed games.
+					// Only the games chosen in gslz are listed (row conditions). ktbegpg07 belongs to gslz07, as both have the same 15 fixed games.
 					{
 						id: 'ktbegpg',
 						type: 'numbers',
@@ -607,7 +620,7 @@ export const einstiegsbefragung = {
 				title: 'Nutzung von Hilfen',
 				showIf: SELF,
 				questions: [
-					// Decision: the general missing code 99 is a possible duration here (8 years, 3 months), so 9999.
+					// Agreed 2026-12-17: the general missing code 99 is a possible duration here (8 years, 3 months), so 9999.
 					{
 						id: 'dauer_angeho',
 						type: 'numbers',
@@ -652,6 +665,7 @@ export const einstiegsbefragung = {
 						],
 						{ showIf: { question: 'psychdiag', anyOf: ['psychdiag_2'] } }
 					),
+					// Agreed 2026-12-17: only stored for now; a notice or a notification may follow later.
 					yesNo('suizid', 'Haben Sie momentan Gedanken daran, sich das Leben zu nehmen?')
 				]
 			},

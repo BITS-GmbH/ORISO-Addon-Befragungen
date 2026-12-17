@@ -3,7 +3,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanAnswers, cleanDefinition, formatAnswer, missingRequired, summarize, visibility } from '../src/survey.mjs';
-import { exportFileName, toCodedCsv } from '../src/export.mjs';
+import { encodeCsv, exportFileName, toCodedCsv } from '../src/export.mjs';
 
 let counter = 0;
 const newId = () => `gen${(counter += 1)}`;
@@ -164,7 +164,8 @@ describe('coded export', () => {
 		const csv = toCodedCsv({ questionnaire: { id: 'q1', definition: cleaned }, revisions: [{ revision: 1, definition: cleaned }], responses });
 		assert.ok(csv.startsWith('﻿'));
 		const [header, first, second] = csv.slice(1).trim().split('\r\n').map((line) => line.split(',').map((cell) => cell.replace(/^"|"$/g, '')));
-		assert.deepEqual(header.slice(9, 18), [
+		assert.ok(header.includes('user_id'));
+		assert.deepEqual(header.slice(12, 21), [
 			'consulting_type',
 			'topic',
 			'topic_id',
@@ -175,7 +176,7 @@ describe('coded export', () => {
 			'gender',
 			'counselling_relation'
 		]);
-		assert.deepEqual(header.slice(18), ['help_none', 'help_friends', 'help_txt', 'pgsi1', 'pgsi2', 'tage', 'warum', 'bezskala', 'art', 'art_2_txt']);
+		assert.deepEqual(header.slice(21), ['help_none', 'help_friends', 'help_txt', 'pgsi1', 'pgsi2', 'tage', 'warum', 'bezskala', 'art', 'art_2_txt']);
 		const row = (line) => Object.fromEntries(header.map((name, index) => [name, line[index]]));
 		assert.deepEqual(
 			{ ...row(first) },
@@ -208,5 +209,16 @@ describe('coded export', () => {
 		assert.equal(exportFileName({ id: 'q1', definition: cleaned }, true, '2026-12-10'), 'modell.csv');
 		assert.equal(exportFileName({ id: 'q1', definition: cleaned }, false, '2026-12-10'), 'befragung-q1-2026-12-10.csv');
 		assert.equal(exportFileName({ id: 'q1', definition: { ...cleaned, export: { fileName: '' } } }, true, '2026-12-10'), 'befragung-q1-codes-2026-12-10.csv');
+	});
+});
+
+describe('export encoding', () => {
+	it('writes UTF-8 with BOM by default and Windows-1252 without BOM on request', () => {
+		const csv = '\uFEFF"Größe";"5 €";"„ok“";"✓"\r\n';
+		assert.equal(encodeCsv(csv).toString('utf-8'), csv);
+		assert.deepEqual([...encodeCsv(csv, 'windows-1252')], [
+			...Buffer.from('"Gr', 'ascii'), 0xf6, 0xdf, ...Buffer.from('e";"5 ', 'ascii'), 0x80, ...Buffer.from('";"', 'ascii'),
+			0x84, ...Buffer.from('ok', 'ascii'), 0x93, ...Buffer.from('";"?"\r\n', 'ascii')
+		]);
 	});
 });

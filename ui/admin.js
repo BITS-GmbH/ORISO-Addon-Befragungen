@@ -164,7 +164,7 @@ function Overview({ api, notify, onEdit, onCreate, onResults }) {
 											h(IconButton, {
 												iconName: 'download',
 												label: 'Antworten als CSV exportieren (Texte)',
-												disabled: item.counts.submitted === 0,
+												disabled: item.counts.submitted + item.counts.inProgress === 0,
 												onClick: () => exportCsv(api, notify, item.id, false)
 											})
 									)
@@ -607,6 +607,49 @@ function ExportSettings({ value, onChange }) {
 	);
 }
 
+/**
+ * Whether the counsellor reads the answers always, or only when the client chose an option of a
+ * single choice (e.g. a consent question at the end). A condition the editor cannot show (several
+ * conditions) is kept as it is.
+ */
+function ShareSetting({ definition, onChange }) {
+	const candidates = questionsOf(definition).filter((question) => (question.type === 'single' || question.type === 'dropdown') && !definition.pages[question.pageIndex]?.byCounsellor);
+	const shareIf = definition.shareIf;
+	const simple = !shareIf || (shareIf.question && Array.isArray(shareIf.anyOf) && !shareIf.row);
+	if (!simple) {
+		return h('p', { className: 'bf-small bf-muted' }, 'Die Beratung sieht die Antworten nur unter einer zusammengesetzten Bedingung (im Editor nicht änderbar).');
+	}
+	const question = candidates.find((candidate) => candidate.id === shareIf?.question);
+	return h(
+		Field,
+		{ label: 'Einsicht der Beratung', hint: 'Zum Beispiel eine Einwilligungsfrage am Ende: Nur bei der gewählten Antwort sieht die Beraterin / der Berater die Antworten. Der Export enthält sie immer.' },
+		h(
+			'div',
+			{ className: 'bf-row' },
+			h(
+				'select',
+				{
+					className: 'bf-select bf-grow',
+					value: shareIf?.question ?? '',
+					onChange: (e) => {
+						const chosen = candidates.find((candidate) => candidate.id === e.target.value);
+						onChange(chosen ? { question: chosen.id, anyOf: [chosen.options[0]?.id].filter(Boolean) } : undefined);
+					}
+				},
+				h('option', { value: '' }, 'Immer, sobald abgeschickt'),
+				candidates.map((candidate) => h('option', { key: candidate.id, value: candidate.id }, `Nur wenn: ${candidate.label || candidate.id}`))
+			),
+			question
+				? h(
+						'select',
+						{ className: 'bf-select bf-grow', value: shareIf.anyOf[0] ?? '', onChange: (e) => onChange({ question: question.id, anyOf: [e.target.value] }) },
+						question.options.map((option) => h('option', { key: option.id, value: option.id }, `= ${option.label || option.id}`))
+					)
+				: null
+		)
+	);
+}
+
 function DefinitionEditor({ definition, onChange, kind }) {
 	const set = (patch) => onChange({ ...definition, ...patch });
 	const setPage = (pageIndex, page) => set({ pages: definition.pages.map((p, i) => (i === pageIndex ? page : p)) });
@@ -620,7 +663,14 @@ function DefinitionEditor({ definition, onChange, kind }) {
 			h(Field, { label: 'Titel' }, h('input', { className: 'bf-input', value: definition.title, maxLength: 200, onChange: (e) => set({ title: e.target.value }) })),
 			h(Field, { label: 'Kurzbeschreibung', hint: 'Steht in der Liste und auf der Startseite des Fragebogens.' }, h('textarea', { className: 'bf-textarea', style: { minHeight: '60px' }, value: definition.description, maxLength: 1000, onChange: (e) => set({ description: e.target.value }) })),
 						h(Field, { label: 'Einleitung (optional)', hint: 'Längerer Text vor der ersten Frage.' }, h('textarea', { className: 'bf-textarea', value: definition.intro, maxLength: 3000, onChange: (e) => set({ intro: e.target.value }) })),
+			h(
+				'label',
+				{ className: 'bf-check' },
+				h('input', { type: 'checkbox', checked: definition.privacyLink === true, onChange: (e) => set({ privacyLink: e.target.checked || undefined }) }),
+				'Link zur Datenschutzerklärung der Plattform unter der Einleitung zeigen'
+			),
 			h(Field, { label: 'Abschluss (optional)', hint: 'Text nach dem Absenden.' }, h('textarea', { className: 'bf-textarea', style: { minHeight: '60px' }, value: definition.outro ?? '', maxLength: 3000, onChange: (e) => set({ outro: e.target.value }) })),
+			kind === 'instrument' ? h(ShareSetting, { definition, onChange: (shareIf) => set({ shareIf }) }) : null,
 			h(ExportSettings, { value: definition.export ?? {}, onChange: (value) => set({ export: value }) })
 		),
 		definition.pages.map((page, pageIndex) => {
@@ -864,14 +914,17 @@ function Bars({ options, total }) {
 	);
 }
 
-/** Downloads the readable export, or with `coded` the one with variable names and codes. */
-const exportCsv = (api, notify, id, coded) =>
-	download(api, `/admin/questionnaires/${id}/export${coded ? '?format=codes' : ''}`, coded ? 'befragung-codes.csv' : 'befragung.csv').catch((error) =>
+/** Downloads the readable export, or with `coded` the one with variable names and codes; UTF-8 unless `encoding` says otherwise. */
+const exportCsv = (api, notify, id, coded, encoding = 'utf-8') => {
+	const query = new URLSearchParams({ ...(coded ? { format: 'codes' } : {}), ...(encoding !== 'utf-8' ? { encoding } : {}) }).toString();
+	return download(api, `/admin/questionnaires/${id}/export${query ? `?${query}` : ''}`, coded ? 'befragung-codes.csv' : 'befragung.csv').catch((error) =>
 		tell(notify, 'error', error.message)
 	);
+};
 
 function Results({ api, notify, id, onClose, onEdit }) {
 	const [state] = useJson(api, `/admin/questionnaires/${id}/results`);
+	const [encoding, setEncoding] = useState('utf-8');
 	if (state.loading) {
 		return h(Loading);
 	}
@@ -887,8 +940,14 @@ function Results({ api, notify, id, onClose, onEdit }) {
 			{ className: 'bf-row bf-row--between' },
 			h('div', { className: 'bf-grow' }, h('div', { className: 'bf-overline' }, 'Ergebnisse'), h('h2', { className: 'bf-title' }, data.title)),
 			h(Button, { kind: 'text', iconName: 'edit', onClick: onEdit }, 'Bearbeiten'),
-				h(Button, { kind: 'outlined', iconName: 'download', disabled: data.submitted === 0, onClick: () => exportCsv(api, notify, id, false) }, 'CSV mit Texten'),
-				h(Button, { kind: 'outlined', iconName: 'download', disabled: data.submitted === 0, onClick: () => exportCsv(api, notify, id, true) }, 'CSV mit Codes'),
+			h(
+				'select',
+				{ className: 'bf-select', style: { width: 'auto' }, 'aria-label': 'Zeichenkodierung des Exports', value: encoding, onChange: (e) => setEncoding(e.target.value) },
+				h('option', { value: 'utf-8' }, 'UTF-8'),
+				h('option', { value: 'windows-1252' }, 'Windows-1252 (ANSI)')
+			),
+			h(Button, { kind: 'outlined', iconName: 'download', disabled: data.submitted + (data.counts?.inProgress ?? 0) === 0, onClick: () => exportCsv(api, notify, id, false, encoding) }, 'CSV mit Texten'),
+			h(Button, { kind: 'outlined', iconName: 'download', disabled: data.submitted + (data.counts?.inProgress ?? 0) === 0, onClick: () => exportCsv(api, notify, id, true, encoding) }, 'CSV mit Codes'),
 			h(Button, { kind: 'text', iconName: 'back', onClick: onClose }, 'Übersicht')
 		),
 		h(

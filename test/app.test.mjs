@@ -404,7 +404,7 @@ describe('questionnaires in counselling', () => {
 		assert.equal(opened.body.definition.pages[0].questions[0].label, 'Worum geht es?');
 	});
 
-	it('summarises and exports the submitted answers for global admins', async () => {
+	it('summarises the submitted answers and exports submitted and begun ones for global admins', async () => {
 		const results = await call(`/api/admin/questionnaires/${instrument.id}/results`, { auth: globalAdmin });
 		assert.equal(results.body.submitted, 1);
 		const games = results.body.questions.find((q) => q.id === 'games');
@@ -413,11 +413,16 @@ describe('questionnaires in counselling', () => {
 		const csv = await call(`/api/admin/questionnaires/${instrument.id}/export`, { auth: globalAdmin });
 		assert.equal(csv.status, 200);
 		assert.match(csv.headers.get('content-disposition'), /attachment; filename="befragung-/);
-		const lines = csv.body.replace(/^﻿/, '').trim().split('\r\n');
-		assert.equal(lines.length, 2);
+		const all = csv.body.replace(/^﻿/, '').trim().split('\r\n');
+		// The submitted response and the one asker-3 began (a draft), with user ids.
+		assert.equal(all.length, 3);
+		assert.match(all[0], /"Version";"Status";"Freigegeben am";"Begonnen am";"Abgeschickt am"/);
+		assert.ok(all.some((line) => line.includes('"begonnen"')));
+		assert.match(csv.body, /"asker-3"/);
+		const lines = [all[0], all.find((line) => line.includes('"abgeschickt"'))];
 		assert.match(lines[0], /"Neue Frage\?";"Getränke pro Woche"/);
 		assert.match(lines[0], /"Freigabe-ID";"Beratungstyp";"Thema";"Themen-ID";"PLZ";"Alter \(Code\)";"Bundesland \(Code\)"/);
-		assert.match(lines[1], /"Ratsuchende";"1";"3";"asker-1"/);
+		assert.match(lines[1], /"Ratsuchende";"1";"3";"asker-1";"[A-Za-z0-9]+";"0";"Alkohol"/);
 		// The registration data of the client profile at the release, without the username.
 		assert.match(lines[1], /;"0";"Alkohol";"7";"80331";"3";"";"34";"female";"";/);
 		assert.doesNotMatch(csv.body, /ratsuchend-9/);
@@ -429,10 +434,11 @@ describe('questionnaires in counselling', () => {
 		assert.equal(coded.status, 200);
 		assert.match(coded.headers.get('content-disposition'), /filename="befragung-[A-Za-z0-9]+-codes-/);
 		const codedLines = coded.body.replace(/^\uFEFF/, '').trim().split('\r\n');
-		assert.match(codedLines[0], /^"response_id";"questionnaire";"version"/);
+		assert.match(codedLines[0], /^"response_id";"questionnaire";"version";"status";"released_at";"started_at";"submitted_at"/);
+		assert.match(codedLines[0], /"agency_ids";"user_id";"assignment_id"/);
 		assert.match(codedLines[0], /"assignment_id";"consulting_type";"topic";"topic_id";"postcode";"age_code";"state_code"/);
-		assert.match(codedLines[1], /;"80331";"3";"";/);
-		assert.equal(codedLines.length, 2);
+		assert.ok(codedLines.some((line) => line.includes(';"80331";"3";"";')));
+		assert.equal(codedLines.length, 3);
 		assert.equal((await call(`/api/admin/questionnaires/${instrument.id}`, { auth: globalAdmin, method: 'DELETE' })).status, 409);
 	});
 });
@@ -728,5 +734,79 @@ describe('lifecycle and statistics', () => {
 		// asker-7's follow-up stays.
 		assert.equal((await call('/stats?tenantId=1', { auth: service })).body.values.submitted, 1);
 		assert.equal((await call('/events', { auth: askerToken('x'), method: 'POST', body: {} })).status, 403);
+	});
+});
+
+describe('a questionnaire the counsellor reads only with consent', () => {
+	const asker = askerToken('asker-8');
+	const counsellor = counsellorFor('asker-8');
+	const definition = () => ({
+		title: 'Mit Einwilligung',
+		shareIf: { question: 'consent', anyOf: ['ja'] },
+		pages: [
+			{
+				id: 'p1',
+				title: '',
+				questions: [
+					{ id: 'how', type: 'textarea', label: 'Wie war die Beratung?' },
+					{
+						id: 'consent',
+						type: 'single',
+						label: 'Darf Ihre Beraterin / Ihr Berater die Antworten sehen?',
+						required: true,
+						options: [
+							{ id: 'ja', label: 'ja' },
+							{ id: 'nein', label: 'nein' }
+						]
+					}
+				]
+			}
+		]
+	});
+	let instrument;
+
+	const answer = async (consent) => {
+		const released = await call('/api/case/assignments', { auth: counsellor, method: 'POST', body: { questionnaireId: instrument.id } });
+		assert.equal(released.status, 201);
+		takeHostCalls();
+		const sent = await call(`/api/me/a-${released.body.id}/submit`, { auth: asker, method: 'POST', body: { answers: { how: 'gut', consent } } });
+		assert.equal(sent.status, 200);
+		return released.body.id;
+	};
+
+	it('keeps the answers from the counsellor without consent', async () => {
+		instrument = await createPublished('instrument', {}, definition());
+		assert.deepEqual(instrument.definition.shareIf, { question: 'consent', anyOf: ['ja'] });
+		const id = await answer('nein');
+		const notification = takeHostCalls().find((c) => c.path.endsWith('/notifications'));
+		assert.match(notification.body.text.de, /nicht für die Beratung freigegeben/);
+		assert.equal(notification.body.actions, undefined);
+		const read = await call(`/api/case/assignments/${id}`, { auth: counsellor });
+		assert.equal(read.body.shared, false);
+		assert.equal(read.body.answers, null);
+		assert.equal(read.body.definition, null);
+		const listed = (await call('/api/case', { auth: counsellor })).body.assignments.find((assignment) => assignment.id === id);
+		assert.equal(listed.shared, false);
+	});
+
+	it('shows them with consent', async () => {
+		const id = await answer('ja');
+		const notification = takeHostCalls().find((c) => c.path.endsWith('/notifications'));
+		assert.equal(notification.body.actions.length, 1);
+		const read = await call(`/api/case/assignments/${id}`, { auth: counsellor });
+		assert.equal(read.body.shared, true);
+		assert.deepEqual(read.body.answers, { how: 'gut', consent: 'ja' });
+		assert.equal((await call('/api/case', { auth: counsellor })).body.assignments.find((assignment) => assignment.id === id).shared, true);
+	});
+
+	it('exports a begun questionnaire with the registration data', async () => {
+		const released = await call('/api/case/assignments', { auth: counsellor, method: 'POST', body: { questionnaireId: instrument.id } });
+		await call(`/api/me/a-${released.body.id}`, { auth: asker, method: 'PUT', body: { answers: { how: 'erst mal so' } } });
+		const coded = await call(`/api/admin/questionnaires/${instrument.id}/export?format=codes`, { auth: globalAdmin });
+		const lines = coded.body.replace(/^\uFEFF/, '').trim().split('\r\n');
+		assert.equal(lines.length, 4);
+		const draft = lines.find((line) => line.includes('"draft"'));
+		assert.match(draft, /"80331"/);
+		assert.match(draft, /"erst mal so"/);
 	});
 });

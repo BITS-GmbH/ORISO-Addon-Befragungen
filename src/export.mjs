@@ -1,6 +1,8 @@
-// CSV export of the submitted responses of one questionnaire, one row per response, UTF-8 with BOM
-// for Excel. Two forms: readable (question texts and answer texts) and coded (variable names and
-// answer codes, for statistics). Not anonymised yet: delphi still decides what the export may contain.
+// CSV export of the responses of one questionnaire, submitted and begun (drafts), one row per
+// response, UTF-8 with BOM for Excel. Two forms: readable (question texts and answer texts) and
+// coded (variable names and answer codes, for statistics). Everything from the registration and
+// the user id (to link a client's questionnaires), but no user name or e-mail address (the add-on
+// keeps neither).
 
 import { QUESTION_TYPES, formatAnswer, isAnswerable, otherKey, questionLabel, questionsOf, slotName, visibility } from './survey.mjs';
 import { ROLES } from './audience.mjs';
@@ -25,12 +27,18 @@ const columnsOf = (revisions) => {
 	for (const { definition } of [...revisions].reverse()) {
 		for (const question of questionsOf(definition).filter(isAnswerable)) {
 			if (!columns.has(question.id)) {
-				columns.set(question.id, questionLabel(question));
+				columns.set(question.id, { id: question.id, label: questionLabel(question) });
+			}
+			if (question.total && !columns.has(`${question.id}#total`)) {
+				columns.set(`${question.id}#total`, { id: question.id, total: true, label: `${questionLabel(question)}: ${question.total.label || 'Summe'}` });
 			}
 		}
 	}
-	return [...columns.entries()].map(([id, label]) => ({ id, label }));
+	return [...columns.values()];
 };
+
+/** State of a response in the export: sent, or begun and not sent. */
+export const STATUS_LABELS = { submitted: 'abgeschickt', draft: 'begonnen' };
 
 export const toCsv = ({ questionnaire, revisions, responses }) => {
 	const columns = columnsOf(revisions);
@@ -41,6 +49,9 @@ export const toCsv = ({ questionnaire, revisions, responses }) => {
 		'Antwort-ID',
 		'Fragebogen',
 		'Version',
+		'Status',
+		'Freigegeben am',
+		'Begonnen am',
 		'Abgeschickt am',
 		'Rolle',
 		'Träger-ID',
@@ -57,6 +68,9 @@ export const toCsv = ({ questionnaire, revisions, responses }) => {
 			response.id,
 			questionnaire.definition?.title ?? questionnaire.id,
 			response.revision,
+			STATUS_LABELS[response.status] ?? response.status,
+			response.releasedAt ?? '',
+			response.startedAt ?? '',
 			response.submittedAt ?? '',
 			ROLES[response.role] ?? response.role,
 			response.tenantId,
@@ -68,6 +82,10 @@ export const toCsv = ({ questionnaire, revisions, responses }) => {
 				const question = questions.get(column.id);
 				if (!question) {
 					return '';
+				}
+				if (column.total) {
+					const given = response.answers?.[column.id];
+					return question.total && given ? String(numbersTotal(question, given)).replace('.', ',') : '';
 				}
 				const text = formatAnswer(question, response.answers?.[column.id], response.answers);
 				return question.type === 'text' || question.type === 'textarea' ? safeText(text) : text;
@@ -104,6 +122,10 @@ const optionCode = (question, optionId) => {
  *
  * A multiple choice that may stay empty (`emptyIsAnswer`) counts as answered once it was shown.
  */
+/** Sum of value × weight over the rows of several numbers, rounded to one decimal (`total`). */
+export const numbersTotal = (question, given) =>
+	Math.round(question.rows.reduce((sum, row) => sum + (row.weight && Number.isFinite(given?.[row.id]) ? given[row.id] * row.weight : 0), 0) * 10) / 10;
+
 const linkedTo = (entry, optionId) => entry.showIf?.anyOf?.includes(optionId);
 
 const slotColumns = (question, kind) =>
@@ -139,7 +161,7 @@ const questionColumns = (question) => {
 		return slotColumns(question, kind);
 	}
 	if (kind === 'numbers') {
-		return question.rows.map((row, index) => ({
+		const rows = question.rows.map((row, index) => ({
 			name: row.variable ?? `${name}_${index + 1}`,
 			value: (answers, shown, missing) => {
 				const given = answerOf(answers, shown);
@@ -149,6 +171,19 @@ const questionColumns = (question) => {
 				return given?.[row.id] === undefined ? missing : String(given[row.id]);
 			}
 		}));
+		if (!question.total) {
+			return rows;
+		}
+		return [
+			...rows,
+			{
+				name: question.total.variable,
+				value: (answers, shown, missing) => {
+					const given = answerOf(answers, shown);
+					return given === undefined ? missing : String(numbersTotal(question, given));
+				}
+			}
+		];
 	}
 	if (kind === 'choice') {
 		return [
@@ -224,6 +259,9 @@ export const META_COLUMNS = [
 	'response_id',
 	'questionnaire',
 	'version',
+	'status',
+	'released_at',
+	'started_at',
 	'submitted_at',
 	'role',
 	'tenant_id',
@@ -258,6 +296,9 @@ export const toCodedCsv = ({ questionnaire, revisions, responses }) => {
 			response.id,
 			questionnaire.id,
 			response.revision,
+			response.status,
+			response.releasedAt ?? '',
+			response.startedAt ?? '',
 			response.submittedAt ?? '',
 			response.role,
 			response.tenantId,
@@ -277,6 +318,29 @@ export const toCodedCsv = ({ questionnaire, revisions, responses }) => {
 	});
 	const line = (row) => row.map(cell).join(delimiter);
 	return `\uFEFF${[[...META_COLUMNS, ...names], ...rows].map(line).join('\r\n')}\r\n`;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Encoding: UTF-8 with BOM by default, Windows-1252 ("ANSI") on request
+
+export const ENCODINGS = { 'utf-8': 'utf-8', 'windows-1252': 'windows-1252' };
+
+/** Windows-1252 bytes 0x80–0x9F; 0xA0–0xFF are the same as in Unicode (Latin-1). */
+const CP1252_HIGH = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008DŽ\u008F\u0090‘’“”•–—˜™š›œ\u009DžŸ';
+const CP1252 = new Map([...CP1252_HIGH].map((char, index) => [char, 0x80 + index]));
+
+/** The CSV as bytes; characters Windows-1252 cannot hold become "?". */
+export const encodeCsv = (csv, encoding = 'utf-8') => {
+	if (encoding !== 'windows-1252') {
+		return Buffer.from(csv, 'utf-8');
+	}
+	const text = csv.replace(/^\uFEFF/, '');
+	const bytes = [];
+	for (const char of text) {
+		const point = char.codePointAt(0);
+		bytes.push(point < 0x80 || (point >= 0xa0 && point <= 0xff) ? point : (CP1252.get(char) ?? 0x3f));
+	}
+	return Buffer.from(bytes);
 };
 
 /** File name of an export: the one set in the questionnaire, else one with id and date. */

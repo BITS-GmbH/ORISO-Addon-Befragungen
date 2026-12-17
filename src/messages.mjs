@@ -38,23 +38,35 @@ export const reminderNotification = (informal, title, assignmentId) => ({
 	}
 });
 
-/** The button opens the answers in the case; its param is the release id. */
-export const submittedNotification = (title, assignmentId) => ({
+/**
+ * The button opens the answers in the case; its param is the release id. Without `shared` (the
+ * client did not agree that the counsellor reads them) there are no answers to open.
+ */
+export const submittedNotification = (title, assignmentId, shared = true) => ({
 	recipient: 'counsellors',
 	appId: CASE_APP,
 	important: false,
 	title: { de: 'Fragebogen ausgefüllt', en: 'Questionnaire completed' },
-	text: {
-		de: `Eine ratsuchende Person hat den Fragebogen „${title}“ ausgefüllt.`,
-		en: `A client completed the questionnaire “${title}”.`
-	},
+	text: shared
+		? {
+				de: `Eine ratsuchende Person hat den Fragebogen „${title}“ ausgefüllt.`,
+				en: `A client completed the questionnaire “${title}”.`
+			}
+		: {
+				de: `Eine ratsuchende Person hat den Fragebogen „${title}“ ausgefüllt. Die Antworten sind nicht für die Beratung freigegeben.`,
+				en: `A client completed the questionnaire “${title}”. The answers are not shared with the counsellor.`
+			},
 	target: { slot: 'consultant.session' },
-	actions: [
-		{
-			label: { de: 'Antworten ansehen', en: 'View answers' },
-			target: { appId: CASE_APP, slot: 'consultant.session', params: { assignment: assignmentId } }
-		}
-	]
+	...(shared
+		? {
+				actions: [
+					{
+						label: { de: 'Antworten ansehen', en: 'View answers' },
+						target: { appId: CASE_APP, slot: 'consultant.session', params: { assignment: assignmentId } }
+					}
+				]
+			}
+		: {})
 });
 
 const audit = (action, appId, subject, de, en) => ({ action, appId, subject, summary: { de, en } });
