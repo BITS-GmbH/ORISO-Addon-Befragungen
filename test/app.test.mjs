@@ -6,6 +6,7 @@ import { createApp } from '../src/app.mjs';
 import { createVerifier } from '../src/auth.mjs';
 import { createHost } from '../src/host.mjs';
 import { createTools } from '../src/tools.mjs';
+import { inSample } from '../src/audience.mjs';
 import { createStore } from '../src/store.mjs';
 import { openTestPool } from './db.mjs';
 import { followUp, sample } from './fixtures.mjs';
@@ -57,6 +58,8 @@ let hostCalls = [];
 // What the Beratungstools add-on says the case's client was given (null: it answers 404).
 let releasedTools = null;
 let toolsCalls = [];
+// What the Beratungstools add-on says about a client's own tools, by user (missing: it answers 404).
+let ownTools = {};
 // An older host refuses notifications with action buttons.
 let refuseActions = false;
 let server;
@@ -73,6 +76,11 @@ const startHost = () =>
 			toolsCalls.push(subOf(req.headers.authorization));
 			res.writeHead(releasedTools ? 200 : 404, { 'Content-Type': 'application/json' });
 			return res.end(JSON.stringify(releasedTools ? { tools: releasedTools } : { error: 'not found' }));
+		}
+		if (req.url === '/internal/me/tools') {
+			const own = ownTools[subOf(req.headers.authorization)];
+			res.writeHead(own ? 200 : 404, { 'Content-Type': 'application/json' });
+			return res.end(JSON.stringify(own ? { tools: own } : { error: 'not found' }));
 		}
 		if (req.url === '/addons/host/gates') {
 			res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -416,7 +424,7 @@ describe('questionnaires in counselling', () => {
 		const all = csv.body.replace(/^﻿/, '').trim().split('\r\n');
 		// The submitted response and the one asker-3 began (a draft), with user ids.
 		assert.equal(all.length, 3);
-		assert.match(all[0], /"Version";"Messzeitpunkt";"Status";"Freigegeben am";"Begonnen am";"Abgeschickt am"/);
+		assert.match(all[0], /"Version";"Messzeitpunkt";"Status";"Freigegeben \/ eingeladen am";"Begonnen am";"Abgeschickt am"/);
 		assert.ok(all.some((line) => line.includes('"begonnen"')));
 		assert.match(csv.body, /"asker-3"/);
 		const lines = [all[0], all.find((line) => line.includes('"abgeschickt"'))];
@@ -634,6 +642,113 @@ describe('evaluations', () => {
 		assert.equal(own.status, 200);
 		assert.equal(own.body.editable, false);
 		clock = Date.parse('2026-12-08T10:00:00Z');
+	});
+});
+
+describe('the audience of an evaluation in detail', () => {
+	const DAY = 24 * 60 * 60 * 1000;
+	const close = (questionnaire) => call(`/api/admin/questionnaires/${questionnaire.id}/status`, { auth: globalAdmin, method: 'POST', body: { status: 'closed' } });
+	const sees = async (sub, questionnaire) => (await call('/api/me', { auth: askerToken(sub, 5) })).body.items.some((item) => item.key === `e-${questionnaire.id}`);
+	const person = (age, gender) => ({ agencyIds: [1], sessions: [], registration: [{ sessionId: 1, consultingType: 0, topic: { id: 7, name: 'Alkohol' }, postcode: '80331', userAge: age, gender, counsellingRelation: 'SELF_COUNSELLING' }] });
+
+	it('combines criteria from the registration and the tools, with groups and exclusion', async () => {
+		const evaluation = await createPublished('evaluation', {
+			audience: {
+				roles: ['asker'],
+				criteria: {
+					items: [
+						{ field: 'age', min: 30 },
+						{ field: 'gender', values: ['FEMALE'], not: true },
+						{ any: true, items: [{ field: 'toolReleased', values: ['balance'], min: 14 }, { field: 'toolUsed', values: ['goals'] }] }
+					]
+				}
+			}
+		});
+		assert.equal(evaluation.audience.criteria.items.length, 3);
+		const tool = (id, releasedAt, entries = 0) => ({ id, releasedAt, withdrawnAt: null, entries, lastChangedAt: null });
+		contexts = {
+			'crit-a': person(40, 'male'),
+			'crit-b': person(40, 'male'),
+			'crit-c': person(25, 'male'),
+			'crit-d': person(40, 'female'),
+			'crit-e': person(40, 'male'),
+			'crit-f': person(40, 'male')
+		};
+		ownTools = {
+			'crit-a': [tool('balance', '2026-11-18T10:00:00.000Z')],
+			'crit-b': [tool('balance', '2026-12-03T10:00:00.000Z')],
+			'crit-c': [tool('balance', '2026-11-18T10:00:00.000Z')],
+			'crit-d': [tool('goals', null, 3)],
+			'crit-f': [tool('goals', null, 2)]
+		};
+		const seen = {};
+		for (const sub of Object.keys(contexts)) {
+			seen[sub] = await sees(sub, evaluation);
+		}
+		assert.deepEqual(seen, { 'crit-a': true, 'crit-b': false, 'crit-c': false, 'crit-d': false, 'crit-e': false, 'crit-f': true });
+		// Once invited, a person keeps it when their data changes.
+		contexts['crit-a'] = person(20, 'male');
+		assert.equal(await sees('crit-a', evaluation), true);
+		await close(evaluation);
+	});
+
+	it('invites a sample, up to a limit, for a number of days', async () => {
+		const sampled = await createPublished('evaluation', { audience: { roles: ['asker'], sample: { percent: 50 } } });
+		const subs = Array.from({ length: 10 }, (_, index) => `sample-${index}`);
+		for (const sub of subs) {
+			assert.equal(await sees(sub, sampled), inSample(sampled.audience, sampled.id, sub), sub);
+		}
+		await close(sampled);
+
+		const limited = await createPublished('evaluation', { audience: { roles: ['asker'], limit: 1, validDays: 14 } });
+		assert.equal(await sees('limit-1', limited), true);
+		assert.equal(await sees('limit-2', limited), false);
+		const listed = (await call('/api/me', { auth: askerToken('limit-1', 5) })).body.items.find((item) => item.key === `e-${limited.id}`);
+		assert.equal(listed.receivedAt, new Date(clock).toISOString());
+		assert.equal(listed.endsAt, new Date(clock + 14 * DAY).toISOString());
+		const start = clock;
+		clock += 15 * DAY;
+		assert.equal(await sees('limit-1', limited), false);
+		assert.equal((await call(`/api/me/e-${limited.id}`, { auth: askerToken('limit-1', 5) })).status, 404);
+		clock = start;
+		const counts = (await call('/api/admin/questionnaires', { auth: globalAdmin })).body.questionnaires.find((item) => item.id === limited.id).counts;
+		assert.equal(counts.invited, 1);
+		await close(limited);
+	});
+
+	it('leaves out who opted out, and filters by earlier evaluations', async () => {
+		const optOut = await call('/api/me/opt-out', { auth: askerToken('history-1', 5), method: 'PUT', body: { optedOut: true } });
+		assert.deepEqual(optOut.body, { optedOut: true });
+		const first = await createPublished('evaluation', { audience: { roles: ['asker'] } });
+		const listed = await call('/api/me', { auth: askerToken('history-1', 5) });
+		assert.equal(listed.body.optedOut, true);
+		assert.equal(listed.body.items.some((item) => item.key === `e-${first.id}`), false);
+		await call('/api/me/opt-out', { auth: askerToken('history-1', 5), method: 'PUT', body: { optedOut: false } });
+		assert.equal(await sees('history-1', first), true);
+		assert.equal(await sees('history-2', first), true);
+		const sent = await call(`/api/me/e-${first.id}/submit`, { auth: askerToken('history-1', 5), method: 'POST', body: { answers: { substance: 'alc' } } });
+		assert.equal(sent.status, 200);
+		const csv = await call(`/api/admin/questionnaires/${first.id}/export?format=codes`, { auth: globalAdmin });
+		// The date of the invitation stands in the column of the release.
+		assert.match(csv.body, new RegExp(`"${new Date(clock).toISOString().replace(/[.]/g, '\\.')}"`));
+
+		const again = await createPublished('evaluation', { audience: { roles: ['asker'], criteria: { items: [{ field: 'submitted', min: 1 }, { field: 'lastSubmittedDays', max: 30 }] } } });
+		assert.equal(await sees('history-1', again), true);
+		assert.equal(await sees('history-2', again), false);
+		await close(first);
+		await close(again);
+	});
+
+	it('does not publish criteria without values', async () => {
+		const created = await call('/api/admin/questionnaires', {
+			auth: globalAdmin,
+			method: 'POST',
+			body: { kind: 'evaluation', definition: sample(), audience: { roles: ['asker'], criteria: { items: [{ field: 'gender', values: [] }, { field: 'age' }] } } }
+		});
+		assert.equal(created.status, 201);
+		const published = await call(`/api/admin/questionnaires/${created.body.id}/status`, { auth: globalAdmin, method: 'POST', body: { status: 'active' } });
+		assert.equal(published.status, 422);
+		assert.equal(published.body.problems.length, 2);
 	});
 });
 

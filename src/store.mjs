@@ -40,7 +40,8 @@ const toQuestionnaire = (row) =>
 						submitted: Number(row.submitted),
 						inProgress: Number(row.in_progress),
 						declined: Number(row.declined),
-						released: Number(row.released)
+						released: Number(row.released),
+						invited: Number(row.invited ?? 0)
 					}
 				}
 			: {})
@@ -274,7 +275,8 @@ export const createStore = (pool) => {
 					(SELECT COUNT(*) FROM responses s WHERE s.questionnaire_id = q.id AND s.status = 'submitted') AS submitted,
 					(SELECT COUNT(*) FROM responses s WHERE s.questionnaire_id = q.id AND s.status = 'draft') AS in_progress,
 					(SELECT COUNT(*) FROM responses s WHERE s.questionnaire_id = q.id AND s.status = 'declined') AS declined,
-					(SELECT COUNT(*) FROM assignments a WHERE a.questionnaire_id = q.id) AS released
+					(SELECT COUNT(*) FROM assignments a WHERE a.questionnaire_id = q.id) AS released,
+					(SELECT COUNT(*) FROM invitations i WHERE i.questionnaire_id = q.id) AS invited
 				FROM questionnaires q
 				JOIN revisions r ON r.questionnaire_id = q.id AND r.revision = q.revision
 				ORDER BY q.created_at DESC, q.id`);
@@ -431,11 +433,60 @@ export const createStore = (pool) => {
 		 */
 		async exportResponses(questionnaireId) {
 			const rows = await all(
-				`SELECT s.*, a.released_at FROM responses s LEFT JOIN assignments a ON a.id = s.assignment_id
+				`SELECT s.*, COALESCE(a.released_at, i.invited_at) AS released_at FROM responses s
+				LEFT JOIN assignments a ON a.id = s.assignment_id
+				LEFT JOIN invitations i ON s.assignment_id IS NULL AND i.questionnaire_id = s.questionnaire_id AND i.user_id = s.user_id
 				WHERE s.questionnaire_id = ? AND s.status IN ('submitted', 'draft') ORDER BY s.started_at, s.id`,
 				[questionnaireId]
 			);
 			return rows.map((row) => ({ ...toResponse(row), releasedAt: iso(row.released_at) }));
+		},
+		/** The evaluations a person was invited to, as a map of questionnaire id to the date. */
+		async invitationsOf(userId) {
+			const rows = await all('SELECT questionnaire_id, invited_at FROM invitations WHERE user_id = ?', [userId]);
+			return new Map(rows.map((row) => [row.questionnaire_id, iso(row.invited_at)]));
+		},
+		/**
+		 * Invites a person unless the evaluation has reached its `limit`; returns the date of the
+		 * invitation, or null when it is full. Inviting twice keeps the first date.
+		 */
+		async invite({ questionnaireId, userId, tenantId, limit, at: when = new Date().toISOString() }) {
+			return transaction(async (db) => {
+				const [existing] = await db.query('SELECT invited_at FROM invitations WHERE questionnaire_id = ? AND user_id = ?', [questionnaireId, userId]);
+				if (existing) {
+					return iso(existing.invited_at);
+				}
+				if (limit) {
+					// Serialises the invitations of one evaluation so the limit holds.
+					await db.query('SELECT id FROM questionnaires WHERE id = ? FOR UPDATE', [questionnaireId]);
+					const [{ n }] = await db.query('SELECT COUNT(*) AS n FROM invitations WHERE questionnaire_id = ?', [questionnaireId]);
+					if (Number(n) >= limit) {
+						return null;
+					}
+				}
+				await db.query('INSERT IGNORE INTO invitations (questionnaire_id, user_id, tenant_id, invited_at) VALUES (?, ?, ?, ?)', [questionnaireId, userId, tenantId, at(when)]);
+				return when;
+			});
+		},
+		/** What the add-on knows of a person's evaluations, for the criteria of an audience. */
+		async evaluationHistory(userId) {
+			const row = await one(
+				`SELECT
+					(SELECT COUNT(*) FROM invitations WHERE user_id = ?) AS invited,
+					(SELECT COUNT(*) FROM responses WHERE user_id = ? AND assignment_id IS NULL AND status = 'submitted') AS submitted,
+					(SELECT COUNT(*) FROM responses WHERE user_id = ? AND assignment_id IS NULL AND status = 'declined') AS declined,
+					(SELECT MAX(submitted_at) FROM responses WHERE user_id = ? AND assignment_id IS NULL AND status = 'submitted') AS last_submitted`,
+				[userId, userId, userId, userId]
+			);
+			return { invited: Number(row.invited), submitted: Number(row.submitted), declined: Number(row.declined), lastSubmittedAt: iso(row.last_submitted) };
+		},
+		async isOptedOut(userId) {
+			return Boolean(await one('SELECT user_id FROM opt_outs WHERE user_id = ?', [userId]));
+		},
+		async setOptedOut(userId, optedOut, when = new Date().toISOString()) {
+			await (optedOut
+				? pool.query('INSERT IGNORE INTO opt_outs (user_id, opted_out_at) VALUES (?, ?)', [userId, at(when)])
+				: pool.query('DELETE FROM opt_outs WHERE user_id = ?', [userId]));
 		},
 		async submittedResponses(questionnaireId) {
 			const rows = await all("SELECT * FROM responses WHERE questionnaire_id = ? AND status = 'submitted' ORDER BY submitted_at, id", [questionnaireId]);
@@ -450,6 +501,8 @@ export const createStore = (pool) => {
 					['DELETE FROM responses WHERE user_id = ?', [userId]],
 					['DELETE FROM responses WHERE assignment_id IN (SELECT id FROM assignments WHERE asker_id = ?)', [userId]],
 					['DELETE FROM assignments WHERE asker_id = ?', [userId]],
+					['DELETE FROM invitations WHERE user_id = ?', [userId]],
+					['DELETE FROM opt_outs WHERE user_id = ?', [userId]],
 					["UPDATE assignments SET released_by = 'deleted' WHERE released_by = ?", [userId]],
 					["UPDATE questionnaires SET created_by = 'deleted' WHERE created_by = ?", [userId]]
 				]) {

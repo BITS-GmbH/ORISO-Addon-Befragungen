@@ -202,6 +202,7 @@ button.bf-item:hover { border-color: var(--bf-primary); background: var(--bf-pri
 .bf-input--variable { width: 220px; flex: none; padding: 6px 10px; font-size: 13px; }
 .bf-details { border: 1px solid var(--bf-outline-soft); border-radius: 10px; padding: 8px 12px; }
 .bf-dropdown > summary { font-weight: 400; }
+.bf-criteria-group { border-left: 3px solid var(--bf-outline-soft); padding-left: 12px; }
 .bf-ranking { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .bf-ranking .bf-choice { align-items: center; cursor: default; }
 .bf-ranking__place { font-weight: 600; min-width: 2ch; }

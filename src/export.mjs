@@ -51,7 +51,7 @@ export const toCsv = ({ questionnaire, revisions, responses }) => {
 		'Version',
 		'Messzeitpunkt',
 		'Status',
-		'Freigegeben am',
+		'Freigegeben / eingeladen am',
 		'Begonnen am',
 		'Abgeschickt am',
 		'Rolle',

@@ -9,8 +9,8 @@ Two uses, agreed with delphi on 2026-12-08:
    (currently three). A counsellor releases one to a client, the client fills it in, the
    counsellor reads the answers. Global admins see the results and export them.
 2. **Evaluations.** Global admins build a survey of their own, address it to clients and/or
-   counsellors for a period, optionally filtered (Träger, agency, postcode of clients), and export the
-   answers. Träger admins do the same for their own Träger.
+   counsellors for a period, optionally filtered (Träger, agency, postcode of clients, and the
+   criteria below), and export the answers. Träger admins do the same for their own Träger.
 
 | Who | Where (slot) | What |
 |---|---|---|
@@ -169,6 +169,26 @@ Two uses, agreed with delphi on 2026-12-08:
   Storybook "Add-ons/Web kit"), wrapped in `common.js`; without a kit (ORISO-Admin, older hosts,
   the local preview) the wrappers use the add-on's own styles. Input fields are still our own.
 
+## Evaluations: audience and invitation (`src/audience.mjs`, `src/criteria.mjs`)
+
+- An evaluation is not sent: a person sees it in the add-on (navigation entry with a badge) while it
+  runs and they belong to its audience. The first time it is shown is the **invitation**
+  (`invitations`): from then on the person keeps it, also when their data changes; its date is the
+  "received" date, the date of the release column in the exports and the start of its validity.
+- **Criteria** besides role, Träger, agency and postcode, in groups of "all" or "one is enough"
+  (nested twice at most), each including or excluding (`not`): age, gender, relation and topic from
+  the registration (clients only, any of their sessions); invited to / took part in evaluations
+  (number), days since the last participation, declined an evaluation (the add-on's own records);
+  a tool released (for at least n days) or used, from the Beratungstools add-on
+  (`GET /internal/me/tools` with the client's own token). Unknown data never matches, also not
+  when excluded.
+- **Sample** (`sample.percent`): a random share, stable per person (hash of evaluation and user id).
+  **Limit**: at most this many invitations, the first who come by. **Validity** (`validDays`): days
+  from the invitation; afterwards it is gone unless sent.
+- **Opt-out**: a client or counsellor can ask for no further evaluations in their list
+  (`opt_outs`); invitations already received stay. Questionnaires of the counselling are not
+  affected. `user.deleted` removes invitations and the opt-out.
+
 ## Open
 
 - **Registration data needs** UserService and AddonService with the registration data of a
@@ -177,6 +197,12 @@ Two uses, agreed with delphi on 2026-12-08:
   asks for them.
 - **Push for evaluations** (e-mail or push to everyone in the audience): the host API only
   notifies the token's user, a session's client or its counsellors. Needs a host API extension.
+  The same for the other ways to show one (chat system message, banner, notice after login).
+- **Criteria from the core**: the course of the counselling (first request and its date, answer
+  received, contacts, status, last activity), channels used (messages, video, appointments, group
+  chat), last login, e-mail given, date of registration, Bundesland of the agency, and nearly all
+  criteria for counsellors; also events as triggers (e.g. 28 days after the first request), several
+  points in time per person and a preview of how many people an audience has.
 - **Automatic reminders** for unfinished questionnaires: same limitation, needs a host-side
   trigger (scheduled notification). Until then the counsellor sends the one reminder by hand.
 - **E-mail with delphi's own text and link**: for add-on notifications UserService sends only a

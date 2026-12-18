@@ -17,7 +17,7 @@ import {
 	summarize,
 	withReleaseAnswers
 } from './survey.mjs';
-import { cleanAudience, createParticipants, isRunning, matchesAudience, needsContext, roleOf } from './audience.mjs';
+import { cleanAudience, createParticipants, inSample, isRunning, matchesAudience, matchesCriteria, needsContext, roleOf, sourcesOf } from './audience.mjs';
 import { ENCODINGS, encodeCsv, exportFileName, toCodedCsv, toCsv } from './export.mjs';
 import {
 	closedAudit,
@@ -78,6 +78,7 @@ export const UI_FILES = {
 	'/ui/admin.js': new URL('../ui/admin.js', import.meta.url),
 	'/ui/styles.js': new URL('../ui/styles.js', import.meta.url),
 	'/ui/survey.mjs': new URL('./survey.mjs', import.meta.url),
+	'/ui/criteria.mjs': new URL('./criteria.mjs', import.meta.url),
 	'/ui/icons/editor.svg': new URL('../ui/icons/editor.svg', import.meta.url)
 };
 
@@ -153,17 +154,70 @@ export const createApp = ({
 	// -------------------------------------------------------------------------------------------
 	// What a participant has to fill in
 
-	/** Running evaluations addressed to this person. */
+	/** Whether an invitation is past its validity (`validDays` from the day it was first shown). */
+	const expired = (questionnaire, invitedAt) =>
+		Boolean(questionnaire.audience?.validDays && invitedAt && now() > Date.parse(invitedAt) + questionnaire.audience.validDays * 24 * 60 * 60 * 1000);
+
+	/**
+	 * Running evaluations addressed to this person, each with the date of the invitation
+	 * (`invitedAt`). Being shown one is the invitation: from then on the person keeps it, also when
+	 * the criteria change, until it is past its validity (unless sent). New invitations need the
+	 * audience and its criteria to match, the person in the sample and not opted out, and the
+	 * evaluation below its limit.
+	 */
 	const evaluationsFor = async (claims) => {
 		const running = (await store.active('evaluation')).filter((questionnaire) => isRunning(questionnaire, now()));
 		if (running.length === 0) {
 			return [];
 		}
+		const userId = claims.sub;
+		const [invitations, optedOut] = await Promise.all([store.invitationsOf(userId), store.isOptedOut(userId)]);
 		const basic = participants.basic(claims);
-		const full = running.some((questionnaire) => needsContext(questionnaire.audience)) ? await participants.full(claims) : null;
-		return running.filter((questionnaire) =>
-			matchesAudience(questionnaire.audience, needsContext(questionnaire.audience) ? full : basic)
-		);
+		let full;
+		let person;
+		// What the criteria need, read once and only when some evaluation needs it.
+		const personFor = async (sources) => {
+			person ??= {};
+			if (sources.has('registration') && person.registrations === undefined) {
+				full ??= await participants.full(claims);
+				person.registrations = full.registrations ?? [];
+			}
+			if (sources.has('history') && person.history === undefined) {
+				person.history = await store.evaluationHistory(userId);
+			}
+			if (sources.has('tools') && person.tools === undefined) {
+				person.tools = tools && basic.role === 'asker' ? await tools.myTools(claims) : null;
+			}
+			return person;
+		};
+		const addressed = [];
+		for (const questionnaire of running) {
+			const { audience } = questionnaire;
+			let invitedAt = invitations.get(questionnaire.id) ?? null;
+			if (!invitedAt) {
+				if (optedOut || !inSample(audience, questionnaire.id, userId)) {
+					continue;
+				}
+				if (needsContext(audience)) {
+					full ??= await participants.full(claims);
+				}
+				if (!matchesAudience(audience, needsContext(audience) ? full : basic)) {
+					continue;
+				}
+				const sources = sourcesOf(audience);
+				if (sources.size > 0 && !matchesCriteria(audience.criteria, await personFor(sources), now())) {
+					continue;
+				}
+				invitedAt = await store.invite({ questionnaireId: questionnaire.id, userId, tenantId: basic.tenantId, limit: audience.limit, at: nowIso() });
+				if (!invitedAt) {
+					continue;
+				}
+			} else if (expired(questionnaire, invitedAt) && (await store.responseOfEvaluation(questionnaire.id, userId))?.status !== 'submitted') {
+				continue;
+			}
+			addressed.push({ ...questionnaire, invitedAt });
+		}
+		return addressed;
 	};
 
 	const itemStatus = (response, openedAt) => {
@@ -206,10 +260,13 @@ export const createApp = ({
 				key: `e-${questionnaire.id}`,
 				...brief(questionnaire),
 				status: itemStatus(response, null),
-				receivedAt: questionnaire.startsAt ?? questionnaire.updatedAt,
+				receivedAt: questionnaire.invitedAt,
 				updatedAt: response?.updatedAt ?? null,
 				submittedAt: response?.submittedAt ?? null,
-				endsAt: questionnaire.endsAt
+				// The end of the evaluation, or of this invitation when it ends first.
+				endsAt: [questionnaire.endsAt, questionnaire.audience?.validDays ? new Date(Date.parse(questionnaire.invitedAt) + questionnaire.audience.validDays * 24 * 60 * 60 * 1000).toISOString() : null]
+					.filter(Boolean)
+					.sort()[0] ?? null
 			});
 		}
 		return items.sort((a, b) => String(b.receivedAt).localeCompare(String(a.receivedAt)));
@@ -335,7 +392,13 @@ export const createApp = ({
 
 	const participant = async (req, res, claims, tenantId, path) => {
 		if (path === '/api/me' && req.method === 'GET') {
-			return json(res, 200, { items: await itemsFor(claims, tenantId) });
+			return json(res, 200, { items: await itemsFor(claims, tenantId), optedOut: await store.isOptedOut(claims.sub) });
+		}
+		// No invitations to further evaluations (or again); what was received stays.
+		if (path === '/api/me/opt-out' && req.method === 'PUT') {
+			const body = await readJson(req);
+			await store.setOptedOut(claims.sub, body.optedOut === true, nowIso());
+			return json(res, 200, { optedOut: body.optedOut === true });
 		}
 		const match = /^\/api\/me\/([^/]+)(\/submit|\/decline)?$/.exec(path);
 		if (!match) {

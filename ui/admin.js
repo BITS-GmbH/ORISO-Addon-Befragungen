@@ -3,6 +3,7 @@
 // evaluations for their own Träger, with results and export; the server decides who sees what.
 import { LIMITS, MISSING_KINDS, OPERATORS, QUESTION_TYPES, PREFILLS, canBeCondition, conditionsOf, emptyDefinition, isAny, questionsOf } from './survey.mjs';
 import { PreviewRunner } from './runner.js';
+import { CRITERIA } from './criteria.mjs';
 import {
 	Button,
 	Fragment,
@@ -149,7 +150,12 @@ function Overview({ api, notify, onEdit, onCreate, onResults }) {
 								),
 								h('td', null, h('span', { className: cx('bf-chip', `bf-chip--${status.key}`) }, status.label)),
 								kind === 'evaluation'
-									? h('td', { className: 'bf-small' }, item.startsAt || item.endsAt ? `${formatDate(item.startsAt) || 'offen'} – ${formatDate(item.endsAt) || 'offen'}` : 'ohne Zeitraum')
+									? h(
+											'td',
+											{ className: 'bf-small' },
+											item.startsAt || item.endsAt ? `${formatDate(item.startsAt) || 'offen'} – ${formatDate(item.endsAt) || 'offen'}` : 'ohne Zeitraum',
+											item.counts.invited ? h('div', { className: 'bf-muted' }, `${item.counts.invited} eingeladen`) : null
+										)
 									: h('td', { className: 'bf-num' }, item.counts.released),
 								h('td', { className: 'bf-num' }, item.counts.submitted),
 								h('td', { className: 'bf-num' }, item.counts.inProgress),
@@ -870,6 +876,121 @@ function DefinitionEditor({ definition, onChange, kind }) {
 }
 
 /** `ownTenant`: the Träger an evaluation is fixed to (Träger admins, or one a Träger built). */
+const numberOrUndefined = (text) => (text === '' ? undefined : Number(text));
+
+/** One criterion: what it asks, its values or range, and whether it excludes. */
+function CriterionRow({ criterion, onChange, onRemove }) {
+	const field = CRITERIA[criterion.field];
+	const values = criterion.values ?? [];
+	const [text, setText] = useState(values.join(', '));
+	const bound = (key, label) =>
+		h('input', {
+			type: 'number',
+			min: 0,
+			className: 'bf-input bf-input--short',
+			value: criterion[key] ?? '',
+			placeholder: label,
+			'aria-label': label,
+			onChange: (e) => onChange({ ...criterion, [key]: numberOrUndefined(e.target.value) })
+		});
+	return h(
+		'div',
+		{ className: 'bf-condition bf-stack bf-stack--tight' },
+		h(
+			'div',
+			{ className: 'bf-row' },
+			h(
+				'select',
+				{ className: 'bf-select', style: { width: 'auto' }, value: criterion.not ? 'not' : 'is', 'aria-label': 'Ein- oder Ausschluss', onChange: (e) => onChange({ ...criterion, not: e.target.value === 'not' || undefined }) },
+				h('option', { value: 'is' }, 'nur wer'),
+				h('option', { value: 'not' }, 'nicht wer')
+			),
+			h(
+				'select',
+				{ className: 'bf-select bf-grow', value: criterion.field, 'aria-label': 'Kriterium', onChange: (e) => onChange({ field: e.target.value, ...(criterion.not ? { not: true } : {}) }) },
+				Object.entries(CRITERIA).map(([key, entry]) => h('option', { key, value: key }, entry.label))
+			),
+			h(IconButton, { iconName: 'close', label: 'Kriterium entfernen', onClick: onRemove })
+		),
+		field.kind === 'range'
+			? h('div', { className: 'bf-row' }, h('span', { className: 'bf-small' }, 'von'), bound('min', 'von'), h('span', { className: 'bf-small' }, 'bis'), bound('max', 'bis'))
+			: null,
+		field.kind === 'values' && field.values
+			? h(
+					'div',
+					{ className: 'bf-row' },
+					Object.entries(field.values).map(([key, label]) =>
+						h(
+							'label',
+							{ key, className: 'bf-check' },
+							h('input', { type: 'checkbox', checked: values.includes(key), onChange: (e) => onChange({ ...criterion, values: e.target.checked ? [...values, key] : values.filter((v) => v !== key) }) }),
+							label
+						)
+					)
+				)
+			: null,
+		field.kind === 'values' && !field.values
+			? h('input', {
+					className: 'bf-input',
+					value: text,
+					placeholder: 'Themen wie in ORISO, mit Komma getrennt, z. B. Alkohol, Glücksspiele',
+					'aria-label': 'Werte',
+					onChange: (e) => {
+						setText(e.target.value);
+						onChange({ ...criterion, values: parseList(e.target.value) });
+					}
+				})
+			: null,
+		field.days ? h('div', { className: 'bf-row' }, h('span', { className: 'bf-small' }, 'seit mindestens'), bound('min', 'Tage'), h('span', { className: 'bf-small' }, 'Tagen (leer: egal)')) : null
+	);
+}
+
+/** A group of criteria: all must hold or one is enough; groups can hold groups. */
+function CriteriaGroup({ group, onChange, onRemove, depth = 1 }) {
+	const items = group.items ?? [];
+	const setItems = (next) => onChange({ ...group, items: next });
+	return h(
+		'div',
+		{ className: cx('bf-stack bf-stack--tight', depth > 1 && 'bf-criteria-group') },
+		items.length > 1 || depth > 1
+			? h(
+					'div',
+					{ className: 'bf-row bf-small' },
+					depth > 1 ? 'Gruppe: es müssen gelten' : 'Es müssen gelten',
+					h(
+						'select',
+						{ className: 'bf-select', style: { width: 'auto' }, value: group.any ? 'any' : 'all', onChange: (e) => onChange({ ...group, any: e.target.value === 'any' || undefined }) },
+						h('option', { value: 'all' }, 'alle (und)'),
+						h('option', { value: 'any' }, 'mindestens eins (oder)')
+					),
+					onRemove ? h(IconButton, { iconName: 'close', label: 'Gruppe entfernen', onClick: onRemove }) : null
+				)
+			: null,
+		items.map((item, index) =>
+			item.items
+				? h(CriteriaGroup, {
+						key: index,
+						group: item,
+						depth: depth + 1,
+						onChange: (next) => setItems(items.map((entry, i) => (i === index ? next : entry))),
+						onRemove: () => setItems(items.filter((_, i) => i !== index))
+					})
+				: h(CriterionRow, {
+						key: `${index}-${item.field}`,
+						criterion: item,
+						onChange: (next) => setItems(items.map((entry, i) => (i === index ? next : entry))),
+						onRemove: () => setItems(items.filter((_, i) => i !== index))
+					})
+		),
+		h(
+			'div',
+			{ className: 'bf-row' },
+			h(Button, { kind: 'text', iconName: 'add', onClick: () => setItems([...items, { field: 'age' }]) }, 'Kriterium'),
+			depth < 3 ? h(Button, { kind: 'text', iconName: 'add', onClick: () => setItems([...items, { any: true, items: [{ field: 'age' }] }]) }, 'Gruppe') : null
+		)
+	);
+}
+
 function AudienceEditor({ value, onChange, ownTenant }) {
 	const [tenantText, setTenantText] = useState(listInput(value.audience.tenantIds));
 	const [agencyText, setAgencyText] = useState(listInput(value.audience.agencyIds));
@@ -904,6 +1025,38 @@ function AudienceEditor({ value, onChange, ownTenant }) {
 				: h(Field, { label: 'Nur diese Träger (IDs)', hint: 'Mehrere mit Komma trennen. Leer: alle.' }, h('input', { className: 'bf-input', value: tenantText, onChange: (e) => { setTenantText(e.target.value); setAudience({ tenantIds: parseList(e.target.value).map(Number).filter(Number.isInteger) }); } })),
 			h(Field, { label: 'Nur diese Beratungsstellen (IDs)', hint: 'Leer: alle.' }, h('input', { className: 'bf-input', value: agencyText, onChange: (e) => { setAgencyText(e.target.value); setAudience({ agencyIds: parseList(e.target.value).map(Number).filter(Number.isInteger) }); } })),
 			h(Field, { label: 'Nur Postleitzahlen beginnend mit', hint: 'z. B. 80, 81. Gilt für Ratsuchende (PLZ aus der Registrierung); Beratende haben keine PLZ und werden mit diesem Filter nicht erreicht.' }, h('input', { className: 'bf-input', value: postcodeText, onChange: (e) => { setPostcodeText(e.target.value); setAudience({ postcodes: parseList(e.target.value).filter((p) => /^\d{1,5}$/.test(p)) }); } }))
+		),
+		h('div', { className: 'bf-overline' }, 'Weitere Kriterien (optional)'),
+		h(
+			'p',
+			{ className: 'bf-small bf-muted' },
+			'Registrierung und Tools gibt es nur für Ratsuchende; wo eine Angabe fehlt, trifft das Kriterium nicht zu, auch nicht mit „nicht wer“. Tools kommen aus dem Add-on Beratungstools.'
+		),
+		h(CriteriaGroup, { group: audience.criteria ?? { items: [] }, onChange: (criteria) => setAudience({ criteria: criteria.items.length ? criteria : undefined }) }),
+		h('div', { className: 'bf-overline' }, 'Einladung'),
+		h(
+			'div',
+			{ className: 'bf-grid' },
+			h(
+				Field,
+				{ label: 'Stichprobe in Prozent (optional)', hint: 'Zufälliger Anteil der Passenden; dieselbe Person fällt immer gleich hinein oder heraus.' },
+				h('input', { type: 'number', min: 1, max: 99, className: 'bf-input', value: audience.sample?.percent ?? '', onChange: (e) => setAudience({ sample: e.target.value === '' ? undefined : { percent: Number(e.target.value) } }) })
+			),
+			h(
+				Field,
+				{ label: 'Höchstens so viele Personen (optional)', hint: 'Eingeladen werden die ersten, die vorbeikommen.' },
+				h('input', { type: 'number', min: 1, className: 'bf-input', value: audience.limit ?? '', onChange: (e) => setAudience({ limit: numberOrUndefined(e.target.value) }) })
+			),
+			h(
+				Field,
+				{ label: 'Gültig für Tage (optional)', hint: 'Ab dem Tag, an dem die Person die Evaluation zum ersten Mal sieht, z. B. 14.' },
+				h('input', { type: 'number', min: 1, max: 365, className: 'bf-input', value: audience.validDays ?? '', onChange: (e) => setAudience({ validDays: numberOrUndefined(e.target.value) }) })
+			)
+		),
+		h(
+			'p',
+			{ className: 'bf-small bf-muted' },
+			'Eingeladen ist, wem die Evaluation zum ersten Mal angezeigt wird; ab dann behält die Person sie, auch wenn sich ihre Daten ändern. Wer weitere Befragungen abgelehnt hat, wird nicht mehr eingeladen.'
 		)
 	);
 }
@@ -1105,6 +1258,7 @@ function Results({ api, notify, id, onClose, onEdit }) {
 			h('span', null, h('b', null, data.submitted), ' ausgefüllt'),
 			data.counts ? h(Fragment, null, h('span', { className: 'bf-muted' }, '·'), h('span', null, h('b', null, data.counts.inProgress), ' begonnen')) : null,
 			data.kind === 'instrument' && data.counts ? h(Fragment, null, h('span', { className: 'bf-muted' }, '·'), h('span', null, h('b', null, data.counts.released), ' freigegeben')) : null,
+			data.kind === 'evaluation' && data.counts ? h(Fragment, null, h('span', { className: 'bf-muted' }, '·'), h('span', null, h('b', null, data.counts.invited), ' eingeladen')) : null,
 			data.kind === 'evaluation' && data.counts ? h(Fragment, null, h('span', { className: 'bf-muted' }, '·'), h('span', null, h('b', null, data.counts.declined), ' nicht teilgenommen')) : null
 		),
 		data.submitted === 0

@@ -18,7 +18,8 @@ import {
 	tx,
 	useAppPath,
 	useCallback,
-	useJson
+	useJson,
+	useState
 } from './common.js';
 
 /** An item key (`a-<release>` or `e-<evaluation>`); null for anything else. */
@@ -145,8 +146,34 @@ function Item({ api, itemKey, informal, notify, onClose }) {
 	});
 }
 
+/** No invitations to further evaluations, or again; questionnaires of the counselling stay. */
+function OptOut({ api, informal, optedOut, onChanged }) {
+	const [busy, setBusy] = useState(false);
+	const change = async (next) => {
+		setBusy(true);
+		try {
+			await requestJson(api, '/me/opt-out', 'PUT', { optedOut: next });
+			onChanged();
+		} finally {
+			setBusy(false);
+		}
+	};
+	return h(
+		'div',
+		{ className: 'bf-row bf-small bf-muted' },
+		optedOut
+			? tx(informal, 'Sie bekommen keine Einladungen zu weiteren Befragungen der Plattform.', 'Du bekommst keine Einladungen zu weiteren Befragungen der Plattform.')
+			: tx(informal, 'Möchten Sie nicht mehr zu Befragungen der Plattform eingeladen werden?', 'Möchtest du nicht mehr zu Befragungen der Plattform eingeladen werden?'),
+		h(
+			Button,
+			{ kind: 'text', disabled: busy, onClick: () => change(!optedOut) },
+			optedOut ? 'Wieder einladen' : 'Keine weiteren Befragungen'
+		)
+	);
+}
+
 function Overview({ api, informal, onOpen }) {
-	const [list] = useJson(api, '/me');
+	const [list, reload] = useJson(api, '/me');
 	return h(
 		'div',
 		{ className: 'bf-stack' },
@@ -155,7 +182,8 @@ function Overview({ api, informal, onOpen }) {
 			'Hier finden Sie Fragebögen Ihrer Beratung und Befragungen zur Verbesserung des Angebots.',
 			'Hier findest du Fragebögen deiner Beratung und Befragungen zur Verbesserung des Angebots.'
 		))),
-		list.loading ? h(Loading) : list.error ? h(Notice, { kind: 'error', title: 'Die Befragungen konnten nicht geladen werden.' }) : h(ItemList, { items: list.data.items, informal, onOpen: (item) => onOpen(item.key) })
+		list.loading ? h(Loading) : list.error ? h(Notice, { kind: 'error', title: 'Die Befragungen konnten nicht geladen werden.' }) : h(ItemList, { items: list.data.items, informal, onOpen: (item) => onOpen(item.key) }),
+		list.data ? h(OptOut, { api, informal, optedOut: list.data.optedOut === true, onChanged: reload }) : null
 	);
 }
 
