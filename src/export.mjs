@@ -49,6 +49,7 @@ export const toCsv = ({ questionnaire, revisions, responses }) => {
 		'Antwort-ID',
 		'Fragebogen',
 		'Version',
+		'Messzeitpunkt',
 		'Status',
 		'Freigegeben am',
 		'Begonnen am',
@@ -68,6 +69,7 @@ export const toCsv = ({ questionnaire, revisions, responses }) => {
 			response.id,
 			questionnaire.definition?.title ?? questionnaire.id,
 			response.revision,
+			questionnaire.definition?.export?.timepoint ?? '',
 			STATUS_LABELS[response.status] ?? response.status,
 			response.releasedAt ?? '',
 			response.startedAt ?? '',
@@ -98,7 +100,7 @@ export const toCsv = ({ questionnaire, revisions, responses }) => {
 // ---------------------------------------------------------------------------------------------
 // Coded export
 
-const MISSING_KIND = { choice: 'choice', choices: 'multi', matrix: 'choice', number: 'number', numbers: 'number', text: 'text', date: 'text' };
+const MISSING_KIND = { choice: 'choice', choices: 'multi', matrix: 'choice', ranking: 'choice', number: 'number', numbers: 'number', text: 'text', date: 'text', time: 'text' };
 
 /** The code of an option: its own, or its position counted from 1. */
 const optionCode = (question, optionId) => {
@@ -115,6 +117,7 @@ const optionCode = (question, optionId) => {
  * - multiple choice: one column per option with the selected or unselected code; an option with a
  *   text field writes its text when selected;
  * - matrix: one column per row with the code of the chosen column;
+ * - ranking: one column per option with its place (1 = first);
  * - several numbers: one column per row (a tick box row as a multiple choice: 2, 1, missing 0);
  * - numbered variables (`slots`): `subcode01` … with the codes of the chosen options in order, or,
  *   with `of`, this question's answers for the options chosen there, in the same order;
@@ -214,6 +217,15 @@ const questionColumns = (question) => {
 			}
 		}));
 	}
+	if (kind === 'ranking') {
+		return question.options.map((option, index) => ({
+			name: option.variable ?? `${name}_${index + 1}`,
+			value: (answers, shown, missing) => {
+				const place = answerOf(answers, shown)?.indexOf(option.id);
+				return place === undefined || place < 0 ? missing : String(place + 1);
+			}
+		}));
+	}
 	if (kind === 'matrix') {
 		return question.rows.map((row, index) => ({
 			name: row.variable ?? `${name}_${index + 1}`,
@@ -259,6 +271,7 @@ export const META_COLUMNS = [
 	'response_id',
 	'questionnaire',
 	'version',
+	'timepoint',
 	'status',
 	'released_at',
 	'started_at',
@@ -296,6 +309,7 @@ export const toCodedCsv = ({ questionnaire, revisions, responses }) => {
 			response.id,
 			questionnaire.id,
 			response.revision,
+			settings.timepoint ?? '',
 			response.status,
 			response.releasedAt ?? '',
 			response.startedAt ?? '',

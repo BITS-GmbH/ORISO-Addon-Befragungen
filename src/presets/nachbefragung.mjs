@@ -68,6 +68,30 @@ const TOPICS = [
 	['Essverhalten', 'durch Probleme mit dem Essverhalten (z. B. Bulimie, Anorexie)'],
 	['anderes Problem', 'durch ein anderes Problem']
 ].map(([label, burden], index) => ({ id: `problem${two(index + 1)}`, label, burden, slot: two(index + 1) }));
+/**
+ * What in the client's Einstiegsbefragung (preset `digisucht-einstiegsbefragung`) names problem area
+ * n, as "question=option": the topic of the release, the substances consumed problematically
+ * (`subcode`, by code) and the behaviours (`problz`).
+ */
+const FROM_EINSTIEG = [
+	[100],
+	[111, 112, 113, 114, 115],
+	[121, 122],
+	[131, 132, 133, 134],
+	[141, 142],
+	[151, 152, 153, 154, 155],
+	[161, 162, 163, 164],
+	[170],
+	[180],
+	[199, 190],
+	['problz1'],
+	['problz2'],
+	['problz3'],
+	['problz_andere']
+].map((entries, index) => [
+	`thema=thema${two(index + 1)}`,
+	...entries.map((entry) => (typeof entry === 'number' ? `subcode=sub${entry}` : `problz=${entry}`))
+]);
 const problem = (...numbers) => ({ question: 'problembereiche', anyOf: numbers.map((entry) => `problem${two(entry)}`) });
 const SUBSTANCE_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
@@ -207,13 +231,18 @@ export const nachbefragung = {
 		title: 'Nachbefragung (t1)',
 		description: 'Fragen zur Beratung direkt nach ihrem Abschluss, für Betroffene und Angehörige.',
 		intro: INTRO,
-		// Decision: the closing text cannot depend on an answer; the thanks for agreeing to the second
-		// Nachbefragung is an info text after that question (page "Abschluss"), this one fits both.
+		// 2.2.7: the closing text depends on the consent to the second Nachbefragung.
 		outro: 'Vielen Dank für Ihre Teilnahme an der Nachbefragung. Wir wünschen Ihnen alles Gute!',
+		closings: [
+			{
+				showIf: { question: 'einwilligung_nachbefragung', anyOf: ['einwilligung_nachbefragung_2'] },
+				text: 'Vielen Dank für Ihre Bereitschaft, an der zweiten Nachbefragung teilzunehmen. Wir werden uns in 6 Monaten bei Ihnen melden. Bis dahin wünschen wir Ihnen alles Gute!'
+			}
+		],
 		numbered: true,
 		// The counsellor reads the answers only with the client's consent (einwilligung_datenweitergabe = ja).
 		shareIf: { question: 'einwilligung_datenweitergabe', anyOf: ['einwilligung_datenweitergabe_2'] },
-		export: { fileName: 'digisucht_nachbefragung_t1', delimiter: ',', missing: { choice: '9', multi: '9', number: '99', text: '' } },
+		export: { fileName: 'digisucht_nachbefragung_t1', timepoint: 't1', delimiter: ',', missing: { choice: '9', multi: '9', number: '99', text: '' } },
 		pages: [
 			{
 				id: 'freigabe',
@@ -239,15 +268,18 @@ export const nachbefragung = {
 						],
 						{ help: 'Aus der Registrierung übernommen, falls dort angegeben. Direkt Betroffene und Angehörige bekommen unterschiedliche Fragen.', prefill: 'registration-relation' }
 					),
-					// Decision: ORISO registers one topic; the counsellor can add the problem areas the client
-					// named in the Einstiegsbefragung ("Registrierung und/oder Einstiegsbefragung").
+					// "Registrierung und/oder Einstiegsbefragung": the topic of the registration and the problem
+					// areas of the client's newest Einstiegsbefragung are preselected; the counsellor confirms them.
+					// Decision: the Einstiegsbefragung counts only once sent (and readable by the counsellor);
+					// before that only its release (the topic) does. Relatives name no problem areas there.
 					multi(
 						'problembereiche',
 						'In welchen Bereichen lagen zu Beginn der Beratung Probleme vor?',
-						TOPICS.map(({ id, label, slot }) => option(id, label, Number(slot), { variable: `problembereich_${slot}` })),
+						TOPICS.map(({ id, label, slot }, index) => option(id, label, Number(slot), { variable: `problembereich_${slot}`, sources: FROM_EINSTIEG[index] })),
 						{
-							help: 'Das Thema der Registrierung ist vorausgewählt. Ergänzen Sie weitere Bereiche aus der Einstiegsbefragung. Danach richten sich die Fragen zur Belastung und zum Konsum.',
-							prefill: 'registration-topic'
+							help: 'Vorausgewählt aus dem Thema der Registrierung und der Einstiegsbefragung der ratsuchenden Person. Bitte prüfen und ergänzen. Danach richten sich die Fragen zur Belastung und zum Konsum.',
+							prefill: 'registration-topic',
+							prefillFrom: 'digisucht-einstiegsbefragung'
 						}
 					),
 					multi(
@@ -298,24 +330,22 @@ export const nachbefragung = {
 				id: 'bewertung',
 				title: 'Fragen zur Beratung',
 				questions: [
-					info(
-						'belastung_selbst',
-						'Zu Beginn der Beratung haben Sie angegeben, in welchen Bereichen Probleme vorliegen. Wie hat sich die Belastung in diesen Bereichen im Laufe der Beratung verändert?',
-						'',
-						{ showIf: SELF }
-					),
-					info(
-						'belastung_angeho',
-						'Zu Beginn der Beratung haben Sie angegeben, in welchen Bereichen Ihre Angehörige / Ihr Angehöriger Probleme hat. Wie hat sich die Belastung für Ihre Angehörige / Ihren Angehörigen in diesen Bereichen im Laufe der Beratung verändert?',
-						'',
-						{ showIf: RELATIVES }
-					),
-					// Decision: one matrix for both groups (same variables); the question text differs by group and stands in the info text above.
+					// One matrix for both groups (same variables); 2.3.3 words the question for relatives.
 					grid(
 						'problem_belastung',
-						'Die Belastung…',
+						'Zu Beginn der Beratung haben Sie angegeben, in welchen Bereichen Probleme vorliegen. Wie hat sich die Belastung in diesen Bereichen im Laufe der Beratung verändert?',
 						[[4, 'hat sich deutlich gebessert.'], [3, 'hat sich etwas gebessert.'], [2, 'ist gleich geblieben.'], [1, 'hat sich etwas verschlimmert.'], [0, 'hat sich deutlich verschlimmert.']],
-						TOPICS.map(({ burden, slot }, index) => [`problem_belastung_${slot}`, burden, problem(index + 1)])
+						TOPICS.map(({ burden, slot }, index) => [`problem_belastung_${slot}`, burden, problem(index + 1)]),
+						{
+							help: 'Die Belastung…',
+							variants: [
+								{
+									showIf: RELATIVES,
+									label:
+										'Zu Beginn der Beratung haben Sie angegeben, in welchen Bereichen Ihre Angehörige / Ihr Angehöriger Probleme hat. Wie hat sich die Belastung für Ihre Angehörige / Ihren Angehörigen in diesen Bereichen im Laufe der Beratung verändert?'
+								}
+							]
+						}
 					),
 					coded('nutzen_beratung', 'Wie sehr hat Ihnen die Beratung auf der DigiSucht Plattform dabei geholfen, Ihre Probleme zu bewältigen?', HELPED, {
 						help: 'Die Beratung auf der DigiSucht Plattform hat mir…'
@@ -667,13 +697,7 @@ export const nachbefragung = {
 						'Um zu sehen, wie es Ihnen in der Zwischenzeit ergangen ist, möchten wir Sie gerne in 6 Monaten nochmal kurz zu Ihrer Situation befragen. Die Befragung dauert maximal 5 Minuten. Mit Ihrer Rückmeldung helfen Sie uns, die Beratung weiterzuentwickeln und zu verbessern.'
 					),
 					yesNo('einwilligung_nachbefragung', 'Sind Sie damit einverstanden, dass wir Sie in 6 Monaten zur letzten Nachbefragung einladen?'),
-					yesNo('einwilligung_datenweitergabe', 'Sind Sie damit einverstanden, dass Ihre Beraterin/Ihr Berater Einblick in Ihre Nachbefragung erhält?'),
-					info(
-						'abschluss_t2',
-						'Vielen Dank für Ihre Bereitschaft, an der zweiten Nachbefragung teilzunehmen. Wir werden uns in 6 Monaten bei Ihnen melden. Bis dahin wünschen wir Ihnen alles Gute!',
-						'',
-						{ showIf: { question: 'einwilligung_nachbefragung', anyOf: ['einwilligung_nachbefragung_2'] } }
-					)
+					yesNo('einwilligung_datenweitergabe', 'Sind Sie damit einverstanden, dass Ihre Beraterin/Ihr Berater Einblick in Ihre Nachbefragung erhält?')
 				]
 			}
 		]

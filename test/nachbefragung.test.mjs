@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { nachbefragung } from '../src/presets/nachbefragung.mjs';
 import { presetDefinition } from '../src/presets/index.mjs';
-import { cleanAnswers, counsellorPart, missingRequired, prefillAnswers, questionsOf, sharedWithCounsellor, visibility } from '../src/survey.mjs';
+import { cleanAnswers, closingText, counsellorPart, missingRequired, prefillAnswers, questionLabel, questionsOf, sharedWithCounsellor, visibility } from '../src/survey.mjs';
 import { toCodedCsv } from '../src/export.mjs';
 
 const definition = presetDefinition(nachbefragung);
@@ -98,8 +98,25 @@ describe('Nachbefragung', () => {
 	it('asks affected persons and relatives different questions', () => {
 		assert.deepEqual(shownPages({ ...self, problembereiche: ['problem14'] }), ['bewertung', 'allgemein', 'hilfen', 'erwerb_seite', 'abschluss']);
 		assert.deepEqual(shownPages(relative), ['bewertung', 'allgemein', 'effekte_angeho', 'hilfen', 'erwerb_seite', 'abschluss']);
-		assert.ok(shownQuestions(self).has('belastung_selbst') && !shownQuestions(self).has('belastung_angeho'));
-		assert.ok(shownQuestions(relative).has('belastung_angeho') && !shownQuestions(relative).has('belastung_selbst'));
+		const burden = questionsOf(definition).find((question) => question.id === 'problem_belastung');
+		assert.match(questionLabel(burden, self), /^Zu Beginn der Beratung haben Sie angegeben, in welchen Bereichen Probleme vorliegen/);
+		assert.match(questionLabel(burden, relative), /Ihre Angehörige \/ Ihr Angehöriger Probleme hat/);
+		assert.match(questionLabel(burden, { ...relative, beratung_fuer: 'fuer_eltern' }), /Ihre Angehörige/);
+		// The export keeps the wording for affected persons.
+		assert.match(questionLabel(burden), /in welchen Bereichen Probleme vorliegen/);
+	});
+
+	it('closes with the thanks for the second Nachbefragung only after agreeing to it', () => {
+		assert.match(closingText(definition, { ...self, einwilligung_nachbefragung: 'einwilligung_nachbefragung_2' }), /in 6 Monaten bei Ihnen melden/);
+		assert.equal(closingText(definition, { ...self, einwilligung_nachbefragung: 'einwilligung_nachbefragung_1' }), 'Vielen Dank für Ihre Teilnahme an der Nachbefragung. Wir wünschen Ihnen alles Gute!');
+	});
+
+	it('preselects the problem areas of the registration and the Einstiegsbefragung', () => {
+		const part = counsellorPart(definition);
+		const einstieg = { beratung_fuer: 'fuer_selbst', thema: 'thema01', subcode: ['sub121', 'sub112'], problz: ['problz2', 'problz_andere'] };
+		const answers = prefillAnswers(part, { profile: { topic: { name: 'Glücksspiele' } }, earlier: { 'digisucht-einstiegsbefragung': einstieg } });
+		assert.deepEqual([...answers.problembereiche].sort(), ['problem01', 'problem02', 'problem03', 'problem11', 'problem12', 'problem14']);
+		assert.deepEqual(prefillAnswers(part, { profile: { topic: { name: 'Glücksspiele' } } }).problembereiche, ['problem11']);
 	});
 
 	it('shows the consumption questions by the problem areas and the last 30 days', () => {

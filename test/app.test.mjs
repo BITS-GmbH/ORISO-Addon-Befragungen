@@ -416,7 +416,7 @@ describe('questionnaires in counselling', () => {
 		const all = csv.body.replace(/^﻿/, '').trim().split('\r\n');
 		// The submitted response and the one asker-3 began (a draft), with user ids.
 		assert.equal(all.length, 3);
-		assert.match(all[0], /"Version";"Status";"Freigegeben am";"Begonnen am";"Abgeschickt am"/);
+		assert.match(all[0], /"Version";"Messzeitpunkt";"Status";"Freigegeben am";"Begonnen am";"Abgeschickt am"/);
 		assert.ok(all.some((line) => line.includes('"begonnen"')));
 		assert.match(csv.body, /"asker-3"/);
 		const lines = [all[0], all.find((line) => line.includes('"abgeschickt"'))];
@@ -434,7 +434,7 @@ describe('questionnaires in counselling', () => {
 		assert.equal(coded.status, 200);
 		assert.match(coded.headers.get('content-disposition'), /filename="befragung-[A-Za-z0-9]+-codes-/);
 		const codedLines = coded.body.replace(/^\uFEFF/, '').trim().split('\r\n');
-		assert.match(codedLines[0], /^"response_id";"questionnaire";"version";"status";"released_at";"started_at";"submitted_at"/);
+		assert.match(codedLines[0], /^"response_id";"questionnaire";"version";"timepoint";"status";"released_at";"started_at";"submitted_at"/);
 		assert.match(codedLines[0], /"agency_ids";"user_id";"assignment_id"/);
 		assert.match(codedLines[0], /"assignment_id";"consulting_type";"topic";"topic_id";"postcode";"age_code";"state_code"/);
 		assert.ok(codedLines.some((line) => line.includes(';"80331";"3";"";')));
@@ -808,5 +808,72 @@ describe('a questionnaire the counsellor reads only with consent', () => {
 		const draft = lines.find((line) => line.includes('"draft"'));
 		assert.match(draft, /"80331"/);
 		assert.match(draft, /"erst mal so"/);
+	});
+});
+
+describe('a release prefilled from an earlier questionnaire', () => {
+	const asker = askerToken('asker-9');
+	const counsellor = counsellorFor('asker-9');
+	const choice = (id, label, extra = {}) => ({ id, type: 'multi', label, required: true, ...extra });
+	let before;
+	let after;
+
+	it('takes only what the counsellor released before the client sent it', async () => {
+		before = await createPublished('instrument', {}, {
+			title: 'Vorher',
+			shareIf: { question: 'consent', anyOf: ['ja'] },
+			pages: [
+				{ id: 'c', title: '', byCounsellor: true, questions: [{ id: 'topic', type: 'single', label: 'Thema', required: true, options: [{ id: 't1', label: 'Alkohol' }, { id: 't2', label: 'Cannabis' }] }] },
+				{
+					id: 'p',
+					title: '',
+					questions: [
+						choice('areas', 'Bereiche', { options: [{ id: 'a1', label: 'Alkohol' }, { id: 'a2', label: 'Cannabis' }] }),
+						{ id: 'consent', type: 'single', label: 'Einsicht?', required: true, options: [{ id: 'ja', label: 'ja' }, { id: 'nein', label: 'nein' }] }
+					]
+				}
+			]
+		});
+		after = await createPublished('instrument', {}, {
+			title: 'Nachher',
+			pages: [
+				{
+					id: 'c',
+					title: '',
+					byCounsellor: true,
+					questions: [
+						choice('problems', 'Probleme', {
+							prefillFrom: before.id,
+							options: [{ id: 'p1', label: 'Alkohol', sources: ['topic=t1', 'areas=a1'] }, { id: 'p2', label: 'Cannabis', sources: ['topic=t2', 'areas=a2'] }]
+						})
+					]
+				},
+				{ id: 'p', title: '', questions: [{ id: 'how', type: 'textarea', label: 'Wie?' }] }
+			]
+		});
+		assert.equal(after.definition.pages[0].questions[0].prefillFrom, before.id);
+		assert.deepEqual((await call(`/api/case/release/${after.id}`, { auth: counsellor })).body.earlierFrom, []);
+
+		const released = await call('/api/case/assignments', { auth: counsellor, method: 'POST', body: { questionnaireId: before.id, answers: { topic: 't1' } } });
+		assert.equal(released.status, 201);
+		const form = await call(`/api/case/release/${after.id}`, { auth: counsellor });
+		assert.deepEqual(form.body.answers.problems, ['p1']);
+		assert.deepEqual(form.body.earlierFrom, ['Vorher']);
+
+		// Sent without consent: the counsellor may not read the client's answers, so they are not used.
+		await call(`/api/me/a-${released.body.id}/submit`, { auth: asker, method: 'POST', body: { answers: { areas: ['a2'], consent: 'nein' } } });
+		assert.deepEqual((await call(`/api/case/release/${after.id}`, { auth: counsellor })).body.answers.problems, ['p1']);
+	});
+
+	it('adds the client answers once the counsellor may read them', async () => {
+		// The newest release counts.
+		const start = clock;
+		clock += 60 * 1000;
+		const released = await call('/api/case/assignments', { auth: counsellor, method: 'POST', body: { questionnaireId: before.id, answers: { topic: 't1' } } });
+		const sent = await call(`/api/me/a-${released.body.id}/submit`, { auth: asker, method: 'POST', body: { answers: { areas: ['a2'], consent: 'ja' } } });
+		assert.equal(sent.status, 200);
+		const form = await call(`/api/case/release/${after.id}`, { auth: counsellor });
+		assert.deepEqual([...form.body.answers.problems].sort(), ['p1', 'p2']);
+		clock = start;
 	});
 });

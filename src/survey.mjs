@@ -13,6 +13,8 @@ export const QUESTION_TYPES = {
 	numbers: { label: 'Zahlen (mehrere Zeilen)', answer: 'numbers' },
 	slider: { label: 'Schieberegler', answer: 'number' },
 	date: { label: 'Datum', answer: 'date' },
+	time: { label: 'Uhrzeit', answer: 'time' },
+	ranking: { label: 'Rangfolge (Optionen ordnen)', answer: 'ranking', options: true },
 	info: { label: 'Hinweistext (ohne Antwort)', answer: null }
 };
 
@@ -39,11 +41,18 @@ export const LIMITS = {
 export const OPERATORS = { eq: '=', ne: '≠', lt: '<', le: '≤', gt: '>', ge: '≥' };
 
 /** Missing-value codes of the export, per kind of answer. */
-export const MISSING_KINDS = { choice: 'Einfachauswahl und Matrix', multi: 'Mehrfachauswahl', number: 'Zahl und Schieberegler', text: 'Text und Datum' };
+export const MISSING_KINDS = { choice: 'Einfachauswahl, Matrix und Rangfolge', multi: 'Mehrfachauswahl', number: 'Zahl und Schieberegler', text: 'Text, Datum und Uhrzeit' };
 
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
 const VARIABLE = /^[A-Za-z0-9_]{1,64}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** Whether a number has at most `decimals` places (0: a whole number). */
+export const hasDecimals = (number, decimals = 0) => Number.isFinite(number) && Math.abs(Number(number.toFixed(decimals)) - number) < 1e-9;
+
+/** The decimals a number question or the rows of several numbers allow: none unless set. */
+export const decimalsOf = (question) => (Number.isInteger(question?.decimals) ? question.decimals : 0);
 
 const str = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
 
@@ -76,13 +85,28 @@ export const rowLabel = (question, row, answers, today) => {
 	return `${row.daysAgo === 1 && day === today ? 'gestern, ' : ''}${dayText(day, row.daysAgo)}`;
 };
 
+/**
+ * The text variant of a question for the answers so far: the first of `variants` whose condition
+ * holds, e.g. a question worded for relatives. Its conditions are on earlier questions, mostly the
+ * counsellor's, so the answers given are enough to test them.
+ */
+const variantOf = (question, answers) =>
+	answers && question.variants?.find((variant) => matches(variant.showIf, answers, new Set(Object.keys(answers))));
+
 /** The question text; `{tag}` becomes the date of the day the question is about (`day`). */
 export const questionLabel = (question, answers) => {
+	const label = variantOf(question, answers)?.label ?? question.label;
 	if (!question.day) {
-		return question.label;
+		return label;
 	}
 	const day = answers?.[dayKey(question.day.question)];
-	return question.label.replace('{tag}', day ? `am ${dayText(day, question.day.daysAgo)}` : `vor ${question.day.daysAgo} ${question.day.daysAgo === 1 ? 'Tag' : 'Tagen'}`);
+	return label.replace('{tag}', day ? `am ${dayText(day, question.day.daysAgo)}` : `vor ${question.day.daysAgo} ${question.day.daysAgo === 1 ? 'Tag' : 'Tagen'}`);
+};
+
+/** The help text (or text of an info) of a question, from its text variant if that has one. */
+export const questionHelp = (question, answers) => {
+	const variant = variantOf(question, answers);
+	return variant && typeof variant.help === 'string' ? variant.help : question.help;
 };
 
 export const isAnswerable = (question) => QUESTION_TYPES[question.type]?.answer != null;
@@ -109,13 +133,26 @@ const PROFILE_VALUE = {
 
 const normal = (text) => String(text ?? '').trim().toLocaleLowerCase('de');
 
+/** Whether earlier answers hold a source "question=option" of an option, e.g. "subcode=sub100". */
+const earlierHolds = (answers, source) => {
+	const [questionId, optionId] = String(source).split('=');
+	if (!optionId) {
+		return false;
+	}
+	const answer = answers?.[questionId];
+	return Array.isArray(answer) ? answer.includes(optionId) : answer === optionId;
+};
+
 /**
  * Answers to prefill for the counsellor's questions that name a source: for `released-tools` the
  * options of a multiple choice whose text (or code) is the title (or id) of a tool released to the
  * client; for the registration the options whose text, code or one of its `sources` is the value the
- * client registered with. The counsellor can still change them.
+ * client registered with. A question with `prefillFrom` also gets the options one of whose `sources`
+ * "question=option" the client's answers to that questionnaire hold (`earlier`, by `prefillFrom`):
+ * a multiple choice adds them, a single choice takes the first if nothing else was filled in.
+ * The counsellor can still change them.
  */
-export const prefillAnswers = (definition, { releasedTools, profile } = {}) => {
+export const prefillAnswers = (definition, { releasedTools, profile, earlier } = {}) => {
 	const answers = {};
 	for (const page of (definition?.pages ?? []).filter(isCounsellorPage)) {
 		for (const question of page.questions) {
@@ -130,6 +167,13 @@ export const prefillAnswers = (definition, { releasedTools, profile } = {}) => {
 			const option = registered && question.options?.find((candidate) => [candidate.label, candidate.code, ...(candidate.sources ?? [])].some((text) => normal(text) === registered));
 			if (option) {
 				answers[question.id] = question.type === 'multi' ? [option.id] : option.id;
+			}
+			const before = question.prefillFrom ? earlier?.[question.prefillFrom] : null;
+			const found = before ? question.options.filter((candidate) => !candidate.exclusive && (candidate.sources ?? []).some((source) => earlierHolds(before, source))) : [];
+			if (found.length > 0 && question.type === 'multi') {
+				answers[question.id] = [...new Set([...(answers[question.id] ?? []), ...found.map((candidate) => candidate.id)])];
+			} else if (found.length > 0 && !answers[question.id]) {
+				answers[question.id] = found[0].id;
 			}
 		}
 	}
@@ -327,7 +371,7 @@ export const cleanDefinition = (input, newId) => {
 					if (group) {
 						option.group = group;
 					}
-					const optionShowIf = type === 'matrix' ? null : showIf(optionIn?.showIf, where);
+					const optionShowIf = type === 'matrix' || type === 'ranking' ? null : showIf(optionIn?.showIf, where);
 					if (optionShowIf) {
 						option.showIf = optionShowIf;
 					}
@@ -337,8 +381,8 @@ export const cleanDefinition = (input, newId) => {
 					if (type === 'multi' && optionIn?.exclusive === true) {
 						option.exclusive = true;
 					}
-					// A column per option (multi) or the column of the free text (other); see the export.
-					if (type === 'multi' || option.other) {
+					// A column per option (multi: chosen or not, ranking: its place) or the column of the free text (other); see the export.
+					if (type === 'multi' || type === 'ranking' || option.other) {
 						const optionVariable = variable(optionIn?.variable, where);
 						if (optionVariable) {
 							option.variable = optionVariable;
@@ -363,6 +407,17 @@ export const cleanDefinition = (input, newId) => {
 				const most = optionalNumber(questionIn.max);
 				if (Number.isInteger(most) && most > 0) {
 					question.max = most;
+				}
+				const least = optionalNumber(questionIn.min);
+				if (Number.isInteger(least) && least > 1) {
+					question.min = least;
+				}
+				if (question.min && ((question.max && question.min > question.max) || question.min > question.options.length)) {
+					problems.push(`${name}: Die Mindestanzahl ist größer als die Höchstanzahl oder die Zahl der Optionen.`);
+				}
+				// Shown as a drop-down list with check boxes instead of a list of check boxes.
+				if (questionIn.display === 'dropdown') {
+					question.display = 'dropdown';
 				}
 				if (questionIn.emptyIsAnswer === true) {
 					question.emptyIsAnswer = true;
@@ -423,6 +478,20 @@ export const cleanDefinition = (input, newId) => {
 					problems.push(`${name}: Eine Zeile hat keinen Text.`);
 				}
 			}
+			// Places after the decimal point a number may have (0 to 4); without, whole numbers only for
+			// several numbers and any number for one number.
+			if (type === 'numbers' || type === 'number') {
+				const decimals = optionalNumber(questionIn.decimals);
+				if (Number.isInteger(decimals) && decimals >= 0 && decimals <= 4 && (decimals > 0 || type === 'number')) {
+					question.decimals = decimals;
+				}
+			}
+			if (type === 'number') {
+				const unit = str(questionIn.unit, 50);
+				if (unit) {
+					question.unit = unit;
+				}
+			}
 			if (type === 'numbers') {
 				question.need = ['any', 'one'].includes(questionIn.need) ? questionIn.need : 'all';
 				if (questionIn.inMonths === true) {
@@ -477,9 +546,32 @@ export const cleanDefinition = (input, newId) => {
 			if ((type === 'multi' || (kind.choice && questionIn.prefill !== 'released-tools')) && pageIn?.byCounsellor === true && Object.hasOwn(PREFILLS, questionIn.prefill)) {
 				question.prefill = questionIn.prefill;
 			}
+			// Prefilled at the release from the client's answers to an earlier questionnaire (its id or preset key).
+			if (kind.choice && pageIn?.byCounsellor === true && typeof questionIn.prefillFrom === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(questionIn.prefillFrom)) {
+				question.prefillFrom = questionIn.prefillFrom;
+			}
 			const questionShowIf = showIf(questionIn.showIf, name);
 			if (questionShowIf) {
 				question.showIf = questionShowIf;
+			}
+			// Other wordings of the question, e.g. for relatives: the first whose condition holds is shown.
+			if (Array.isArray(questionIn.variants) && questionIn.variants.length > 0) {
+				if (questionIn.variants.length > LIMITS.conditions) {
+					problems.push(`${name}: Höchstens ${LIMITS.conditions} Textvarianten.`);
+				}
+				const variants = questionIn.variants.slice(0, LIMITS.conditions).map((variantIn, index) => {
+					const where = `${name}, Textvariante ${index + 1}`;
+					const variantShowIf = showIf(variantIn?.showIf, where);
+					const label = str(variantIn?.label, LIMITS.label);
+					if (!variantShowIf || !label) {
+						problems.push(`${where}: Eine Textvariante braucht eine Bedingung und einen Fragetext.`);
+						return null;
+					}
+					return { showIf: variantShowIf, label, ...(typeof variantIn.help === 'string' ? { help: str(variantIn.help, LIMITS.help) } : {}) };
+				});
+				if (variants.every(Boolean)) {
+					question.variants = variants;
+				}
 			}
 			page.questions.push(question);
 			known.set(question.id, question);
@@ -512,6 +604,21 @@ export const cleanDefinition = (input, newId) => {
 	// Questionnaires for counselling: the counsellor reads the answers only when this holds, e.g.
 	// the client agreed in a last question. Without it the counsellor reads every submitted one.
 	const shareIf = input?.shareIf ? showIf(input.shareIf, 'Einsicht der Beratung') : null;
+	// Closing texts that depend on the answers; the first whose condition holds replaces `outro`.
+	const closingsIn = Array.isArray(input?.closings) ? input.closings : [];
+	if (closingsIn.length > LIMITS.conditions) {
+		problems.push(`Höchstens ${LIMITS.conditions} Abschlusstexte mit Bedingung.`);
+	}
+	const closings = closingsIn.slice(0, LIMITS.conditions).map((closingIn, index) => {
+		const where = `Abschlusstext ${index + 1}`;
+		const closingShowIf = showIf(closingIn?.showIf, where);
+		const text = str(closingIn?.text, LIMITS.intro);
+		if (!closingShowIf || !text) {
+			problems.push(`${where}: Ein Abschlusstext braucht eine Bedingung und einen Text.`);
+			return null;
+		}
+		return { showIf: closingShowIf, text };
+	});
 	return {
 		definition: {
 			title: str(input?.title, LIMITS.title),
@@ -523,8 +630,11 @@ export const cleanDefinition = (input, newId) => {
 			// A link to the platform's privacy policy after the introduction.
 			...(input?.privacyLink === true ? { privacyLink: true } : {}),
 			...(shareIf ? { shareIf } : {}),
+			...(closings.length > 0 && closings.every(Boolean) ? { closings } : {}),
 			export: {
 				fileName: /^[A-Za-z0-9_.-]*$/.test(fileName) ? fileName : '',
+				// The measurement point of the study (e.g. t0, t1), a column of every row.
+				...(str(exportIn.timepoint, LIMITS.code) ? { timepoint: str(exportIn.timepoint, LIMITS.code) } : {}),
 				delimiter: exportIn.delimiter === ',' ? ',' : ';',
 				missing: Object.fromEntries(Object.keys(MISSING_KINDS).map((kind) => [kind, code(missingIn[kind])]))
 			}
@@ -559,6 +669,15 @@ const matches = (showIf, answers, shown) => {
 };
 
 /** Whether the counsellor may read these submitted answers (`shareIf` of the definition). */
+/** The text after sending: the first closing whose condition holds, otherwise `outro`. */
+export const closingText = (definition, answers) => {
+	if (!definition?.closings?.length || !answers) {
+		return definition?.outro ?? '';
+	}
+	const shown = visibility(definition, answers).questions;
+	return definition.closings.find((closing) => matches(closing.showIf, answers, shown))?.text ?? definition.outro ?? '';
+};
+
 export const sharedWithCounsellor = (definition, answers) =>
 	!definition?.shareIf || matches(definition.shareIf, answers, visibility(definition, answers).questions);
 
@@ -616,6 +735,14 @@ const cleanValue = (question, value) => {
 			}
 			return valid.length > 0 ? valid.map((option) => option.id) : undefined;
 		}
+		case 'ranking': {
+			// All options in an order, each once.
+			const list = Array.isArray(value) ? value : [];
+			const ids = question.options.map((option) => option.id);
+			return list.length === ids.length && new Set(list).size === ids.length && list.every((id) => ids.includes(id)) ? [...list] : undefined;
+		}
+		case 'time':
+			return typeof value === 'string' && TIME.test(value) ? value : undefined;
 		case 'matrix': {
 			const given = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 			const valid = Object.fromEntries(
@@ -634,7 +761,7 @@ const cleanValue = (question, value) => {
 					continue;
 				}
 				const number = row.check ? 1 : Number(raw);
-				if (!Number.isInteger(number) || (!row.check && ((row.min !== null && number < row.min) || (row.max !== null && number > row.max)))) {
+				if (!hasDecimals(number, row.check ? 0 : decimalsOf(question)) || (!row.check && ((row.min !== null && number < row.min) || (row.max !== null && number > row.max)))) {
 					return undefined;
 				}
 				valid[row.id] = number;
@@ -647,7 +774,7 @@ const cleanValue = (question, value) => {
 				return undefined;
 			}
 			const number = Number(value);
-			if (!Number.isFinite(number)) {
+			if (!Number.isFinite(number) || (question.type === 'number' && Number.isInteger(question.decimals) && !hasDecimals(number, question.decimals))) {
 				return undefined;
 			}
 			if ((question.min !== null && number < question.min) || (question.max !== null && number > question.max)) {
@@ -760,11 +887,22 @@ const isMissing = (question, answers, shown) => {
 	return value === undefined;
 };
 
-/** Required questions that are shown and still have no answer, in order. */
+/** A multiple choice with fewer options chosen than its minimum (an exclusive option alone is enough). */
+export const tooFew = (question, value) =>
+	question.type === 'multi' &&
+	Boolean(question.min) &&
+	Array.isArray(value) &&
+	value.length < question.min &&
+	!value.some((id) => question.options.find((option) => option.id === id)?.exclusive);
+
+/**
+ * Questions that are shown and still lack their answer, in order: required ones without an answer
+ * and multiple choices with fewer options than their minimum, also when not required.
+ */
 export const missingRequired = (definition, answers) => {
 	const { questions } = visibility(definition, answers);
 	return questionsOf(definition)
-		.filter((question) => question.required && questions.has(question.id) && isMissing(question, answers, questions))
+		.filter((question) => questions.has(question.id) && ((question.required && isMissing(question, answers, questions)) || tooFew(question, answers?.[question.id])))
 		.map((question) => question.id);
 };
 
@@ -810,6 +948,12 @@ export const formatAnswer = (question, value, answers) => {
 			.filter((row) => value[row.id] !== undefined)
 			.map((row) => (row.check ? row.label : `${row.label}: ${formatRowNumber(question, row, value[row.id])}`))
 			.join('; ');
+	}
+	if (question.type === 'ranking' && Array.isArray(value)) {
+		return value.map((id, index) => `${index + 1}. ${optionLabel(question, id)}`).join('; ');
+	}
+	if (question.type === 'number' && question.unit) {
+		return `${value} ${question.unit}`;
 	}
 	if (question.type === 'date' && DATE.test(value)) {
 		const [year, month, day] = value.split('-');
@@ -864,8 +1008,14 @@ export const summarize = (definition, responses) =>
 					}))
 				};
 			}
+			if (question.type === 'ranking') {
+				return {
+					...base,
+					places: question.options.map((option) => ({ id: option.id, label: option.label, ...numberStats(values.map((value) => value.indexOf(option.id) + 1).filter((place) => place > 0)) }))
+				};
+			}
 			if (QUESTION_TYPES[question.type].answer === 'number') {
-				return { ...base, ...numberStats(values) };
+				return { ...base, ...numberStats(values), ...(question.unit ? { unit: question.unit } : {}) };
 			}
 			if (question.type === 'numbers') {
 				return {

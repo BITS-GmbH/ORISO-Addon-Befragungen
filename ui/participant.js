@@ -1,6 +1,7 @@
 // What clients (asker.navigation) and counsellors (consultant.navigation) fill in: questionnaires
 // released by the counselling and evaluations addressed to them.
 import { AnswerList, Runner } from './runner.js';
+import { closingText } from './survey.mjs';
 import {
 	Button,
 	Card,
@@ -106,7 +107,7 @@ function Item({ api, itemKey, informal, notify, onClose }) {
 				? h(Notice, { title: tx(informal, 'Sie haben an dieser Befragung nicht teilgenommen.', 'Du hast an dieser Befragung nicht teilgenommen.') })
 				: h('p', { className: 'bf-muted' }, data.submittedAt ? `Gesendet am ${formatDate(data.submittedAt, true)}` : 'Diese Befragung ist beendet.'),
 			// After sending, the closing text of the questionnaire, e.g. who to ask about it.
-			data.status === 'submitted' && data.definition.outro ? h(Notice, { title: 'Hinweis' }, h('span', { className: 'bf-pre' }, data.definition.outro)) : null,
+			data.status === 'submitted' && closingText(data.definition, data.answers) ? h(Notice, { title: 'Hinweis' }, h('span', { className: 'bf-pre' }, closingText(data.definition, data.answers))) : null,
 			data.status === 'submitted' ? h(AnswerList, { definition: data.definition, answers: data.answers, client: true }) : null
 		);
 	}

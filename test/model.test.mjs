@@ -2,8 +2,8 @@
 // export: the parts of the model the DigiSucht questionnaires need.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanAnswers, cleanDefinition, formatAnswer, missingRequired, summarize, visibility } from '../src/survey.mjs';
-import { encodeCsv, exportFileName, toCodedCsv } from '../src/export.mjs';
+import { cleanAnswers, cleanDefinition, closingText, formatAnswer, missingRequired, questionHelp, questionLabel, summarize, visibility } from '../src/survey.mjs';
+import { encodeCsv, exportFileName, toCodedCsv, toCsv } from '../src/export.mjs';
 
 let counter = 0;
 const newId = () => `gen${(counter += 1)}`;
@@ -165,7 +165,8 @@ describe('coded export', () => {
 		assert.ok(csv.startsWith('﻿'));
 		const [header, first, second] = csv.slice(1).trim().split('\r\n').map((line) => line.split(',').map((cell) => cell.replace(/^"|"$/g, '')));
 		assert.ok(header.includes('user_id'));
-		assert.deepEqual(header.slice(12, 21), [
+		assert.equal(header[3], 'timepoint');
+		assert.deepEqual(header.slice(13, 22), [
 			'consulting_type',
 			'topic',
 			'topic_id',
@@ -176,7 +177,7 @@ describe('coded export', () => {
 			'gender',
 			'counselling_relation'
 		]);
-		assert.deepEqual(header.slice(21), ['help_none', 'help_friends', 'help_txt', 'pgsi1', 'pgsi2', 'tage', 'warum', 'bezskala', 'art', 'art_2_txt']);
+		assert.deepEqual(header.slice(22), ['help_none', 'help_friends', 'help_txt', 'pgsi1', 'pgsi2', 'tage', 'warum', 'bezskala', 'art', 'art_2_txt']);
 		const row = (line) => Object.fromEntries(header.map((name, index) => [name, line[index]]));
 		assert.deepEqual(
 			{ ...row(first) },
@@ -220,5 +221,102 @@ describe('export encoding', () => {
 			...Buffer.from('"Gr', 'ascii'), 0xf6, 0xdf, ...Buffer.from('e";"5 ', 'ascii'), 0x80, ...Buffer.from('";"', 'ascii'),
 			0x84, ...Buffer.from('ok', 'ascii'), 0x93, ...Buffer.from('";"?"\r\n', 'ascii')
 		]);
+	});
+});
+
+describe('more question types and settings of the editor', () => {
+	const choice = (id) => ({ id, label: id.toUpperCase() });
+	const input = () => ({
+		title: 'Weitere',
+		export: { timepoint: 't1', missing: { choice: '99', number: '999', text: '' } },
+		closings: [{ showIf: { question: 'who', anyOf: ['rel'] }, text: 'Danke, Angehörige!' }],
+		outro: 'Danke!',
+		pages: [
+			{
+				id: 'p1',
+				questions: [
+					{ id: 'who', type: 'single', label: 'Wer?', options: [{ id: 'self', label: 'selbst' }, { id: 'rel', label: 'Angehörige' }] },
+					{
+						id: 'when',
+						type: 'time',
+						variable: 'uhrzeit',
+						label: 'Um wie viel Uhr?',
+						help: 'Ihre Uhrzeit',
+						variants: [{ showIf: { question: 'who', anyOf: ['rel'] }, label: 'Um wie viel Uhr bei Ihrer / Ihrem Angehörigen?', help: 'deren Uhrzeit' }]
+					},
+					{ id: 'order', type: 'ranking', variable: 'rang', label: 'Was ist wichtig?', options: [{ ...choice('a'), variable: 'rang_a' }, choice('b'), choice('c')] },
+					{ id: 'some', type: 'multi', label: 'Welche?', min: 2, max: 3, display: 'dropdown', options: [choice('x'), choice('y'), choice('z'), { id: 'none', label: 'keine', exclusive: true }] },
+					{ id: 'weight', type: 'number', label: 'Gewicht', unit: 'kg', decimals: 1, min: 0 },
+					{ id: 'drinks', type: 'numbers', label: 'Liter', decimals: 2, need: 'any', rows: [{ id: 'beer', label: 'Bier', min: 0, max: 10 }] }
+				]
+			}
+		]
+	});
+
+	it('keeps the new settings and checks them', () => {
+		const { definition: cleaned, problems } = cleanDefinition(input(), newId);
+		assert.deepEqual(problems, []);
+		const [, when, order, some, weight, drinks] = cleaned.pages[0].questions;
+		assert.equal(when.type, 'time');
+		assert.equal(when.variants.length, 1);
+		assert.equal(order.options[0].variable, 'rang_a');
+		assert.deepEqual([some.min, some.max, some.display], [2, 3, 'dropdown']);
+		assert.deepEqual([weight.unit, weight.decimals], ['kg', 1]);
+		assert.equal(drinks.decimals, 2);
+		assert.equal(cleaned.export.timepoint, 't1');
+		assert.equal(cleaned.closings.length, 1);
+
+		const broken = input();
+		broken.pages[0].questions[3].min = 4;
+		broken.pages[0].questions[1].variants = [{ label: 'ohne Bedingung' }];
+		broken.closings = [{ text: 'ohne Bedingung' }];
+		const found = cleanDefinition(broken, newId).problems;
+		assert.equal(found.length, 3, found.join('\n'));
+	});
+
+	it('checks times, orders, the minimum of a multiple choice and decimals', () => {
+		const { definition: cleaned } = cleanDefinition(input(), newId);
+		const answers = cleanAnswers(cleaned, {
+			when: '07:30',
+			order: ['c', 'a', 'b'],
+			some: ['x'],
+			weight: '72.5',
+			drinks: { beer: 0.33 }
+		});
+		assert.deepEqual(answers, { when: '07:30', order: ['c', 'a', 'b'], some: ['x'], weight: 72.5, drinks: { beer: 0.33 } });
+		assert.deepEqual(cleanAnswers(cleaned, { when: '25:00', order: ['a', 'b'], weight: 72.55, drinks: { beer: 0.333 } }), {});
+		// One option is too few, "none" alone is enough; also when the question is not required.
+		assert.deepEqual(missingRequired(cleaned, answers), ['some']);
+		assert.deepEqual(missingRequired(cleaned, { ...answers, some: ['none'] }), []);
+		assert.equal(formatAnswer(cleaned.pages[0].questions[2], ['c', 'a', 'b']), '1. C; 2. A; 3. B');
+		assert.equal(formatAnswer(cleaned.pages[0].questions[4], 72.5), '72.5 kg');
+		const places = summarize(cleaned, [{ answers }, { answers: { order: ['a', 'c', 'b'] } }]).find((entry) => entry.id === 'order').places;
+		assert.deepEqual(places.map((place) => [place.id, place.mean]), [['a', 1.5], ['b', 3], ['c', 1.5]]);
+	});
+
+	it('words a question and the closing text by earlier answers', () => {
+		const { definition: cleaned } = cleanDefinition(input(), newId);
+		const when = cleaned.pages[0].questions[1];
+		assert.equal(questionLabel(when, { who: 'self' }), 'Um wie viel Uhr?');
+		assert.equal(questionLabel(when, { who: 'rel' }), 'Um wie viel Uhr bei Ihrer / Ihrem Angehörigen?');
+		assert.equal(questionHelp(when, { who: 'rel' }), 'deren Uhrzeit');
+		assert.equal(questionLabel(when), 'Um wie viel Uhr?');
+		assert.equal(closingText(cleaned, { who: 'rel' }), 'Danke, Angehörige!');
+		assert.equal(closingText(cleaned, { who: 'self' }), 'Danke!');
+	});
+
+	it('exports the time, the places of a ranking and the measurement point', () => {
+		const { definition: cleaned } = cleanDefinition(input(), newId);
+		const responses = [{ id: 'r1', revision: 1, status: 'submitted', role: 'asker', tenantId: 1, userId: 'u1', answers: { who: 'self', when: '07:30', order: ['c', 'a', 'b'] } }];
+		const csv = toCodedCsv({ questionnaire: { id: 'q', definition: cleaned }, revisions: [{ revision: 1, definition: cleaned }], responses });
+		const [header, row] = csv.slice(1).trim().split('\r\n').map((line) => line.split(';').map((cell) => cell.replace(/^"|"$/g, '')));
+		const value = Object.fromEntries(header.map((name, index) => [name, row[index]]));
+		assert.equal(value.timepoint, 't1');
+		assert.equal(value.uhrzeit, '07:30');
+		assert.deepEqual([value.rang_a, value.rang_2, value.rang_3], ['2', '3', '1']);
+		assert.equal(value.weight, '999');
+		const readable = toCsv({ questionnaire: { id: 'q', definition: cleaned }, revisions: [{ revision: 1, definition: cleaned }], responses });
+		assert.match(readable, /"t1"/);
+		assert.match(readable, /"1\. C; 2\. A; 3\. B"/);
 	});
 });

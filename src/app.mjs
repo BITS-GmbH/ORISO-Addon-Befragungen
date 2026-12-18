@@ -275,6 +275,32 @@ export const createApp = ({
 	};
 
 	/**
+	 * What the counsellor may know of a client's answers to an earlier questionnaire (id or preset
+	 * key), for prefilling a release: of the newest release, the client's answers once sent and
+	 * shared with the counsellor, otherwise only the counsellor's own answers of that release.
+	 */
+	const earlierAnswers = async (tenantId, askerId, source) => {
+		const questionnaireId = (await store.presetQuestionnaireId(source)) ?? source;
+		const questionnaire = await store.questionnaire(questionnaireId);
+		if (!questionnaire) {
+			return null;
+		}
+		const releases = (await store.assignmentsOfAsker(tenantId, askerId)).filter((entry) => entry.questionnaireId === questionnaire.id && !entry.revokedAt);
+		const release = releases.find((entry) => entry.response?.status === 'submitted') ?? releases[0];
+		if (!release) {
+			return null;
+		}
+		let answers = release.releaseAnswers ?? {};
+		if (release.response?.status === 'submitted') {
+			const response = await store.responseOfAssignment(release.id);
+			if (sharedWithCounsellor(await store.definitionAt(questionnaire.id, response.revision), response.answers)) {
+				answers = { ...response.answers, ...answers };
+			}
+		}
+		return { title: titleOf(questionnaire), answers };
+	};
+
+	/**
 	 * What is stored with the answers: role, Träger, agencies and the registration data: for a
 	 * release that of the client profile the counsellor saw when releasing, for an evaluation that
 	 * of the client's newest session.
@@ -458,16 +484,20 @@ export const createApp = ({
 			}
 			const definition = counsellorPart(questionnaire.definition);
 			const wantsTools = definition.pages.some((page) => page.questions.some((question) => question.prefill === 'released-tools'));
-			const [profile, releasedTools] = await Promise.all([
+			const sources = [...new Set(definition.pages.flatMap((page) => page.questions.map((question) => question.prefillFrom).filter(Boolean)))];
+			const [profile, releasedTools, found] = await Promise.all([
 				host && claims.sessionId ? host.clientProfile(claims).then(profileOf) : null,
-				tools && wantsTools ? tools.releasedTools(claims) : null
+				tools && wantsTools ? tools.releasedTools(claims) : null,
+				Promise.all(sources.map((source) => earlierAnswers(tenantId, claims.askerId, source).then((result) => [source, result])))
 			]);
+			const earlier = Object.fromEntries(found.filter(([, result]) => result).map(([source, result]) => [source, result.answers]));
 			return json(res, 200, {
 				title: titleOf(questionnaire),
 				definition,
 				profile,
 				releasedTools,
-				answers: prefillAnswers(definition, { releasedTools, profile })
+				earlierFrom: found.filter(([, result]) => result).map(([, result]) => result.title),
+				answers: prefillAnswers(definition, { releasedTools, profile, earlier })
 			});
 		}
 		if (path === '/api/case/assignments' && req.method === 'POST') {

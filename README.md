@@ -23,9 +23,12 @@ Two uses, agreed with delphi on 2026-12-08:
 ## The questionnaire model (`src/survey.mjs`, shared with the UI)
 
 - Pages with questions. Types: short text, long text, single choice (radio buttons), dropdown,
-  multiple choice (checkboxes), matrix (several statements on one scale, one answer per row),
-  number (optional range), slider (range with labelled ends; unanswered until moved), date, and
-  an info text without answer.
+  multiple choice (checkboxes, or as a drop-down list with check boxes; optional least and most
+  options, the least also when not required, an exclusive option alone is enough), matrix
+  (several statements on one scale, one answer per row), number (optional range, unit and
+  decimals), slider (range with labelled ends; unanswered until moved), date, time (`HH:MM`),
+  ranking (all options in an order; exported as one column per option with its place), and an
+  info text without answer.
 - Choice options can have a free text field ("Sonstiges: …", stored as `<question>.<option>`);
   an option of a multiple choice can be exclusive ("none of these" stands alone).
 - Questions and pages can depend on earlier answers: "show only if question X has one of these
@@ -34,8 +37,12 @@ Two uses, agreed with delphi on 2026-12-08:
   shown; answers to hidden questions are dropped.
 - For statistics each question, matrix row and multiple-choice option can have a variable name,
   each option a code, a multiple choice its codes for selected / not selected, and the
-  questionnaire missing-value codes per kind of answer, a file name and a separator.
-- A closing text (`outro`) is shown after sending. `privacyLink` shows a link to the platform's
+  questionnaire missing-value codes per kind of answer, a file name, a separator and a
+  measurement point (`timepoint`, e.g. t0, t1: a column of both exports).
+- A closing text (`outro`) is shown after sending; `closings` replace it when their condition holds
+  (e.g. the thanks for agreeing to a second survey). A question can have text `variants` with a
+  condition, e.g. worded for relatives; the first that holds replaces its text (and help, if given),
+  the export keeps the main text. `privacyLink` shows a link to the platform's
   privacy policy (`/datenschutz` of the ORISO frontend, the Träger's text) under the introduction.
 - Several numbers can add up to an extra export column (`total`): each row has a `weight`, the
   column holds the sum of value × weight, rounded to one decimal (the grams of pure alcohol per
@@ -48,6 +55,10 @@ Two uses, agreed with delphi on 2026-12-08:
 - A multiple choice on such a page can be prefilled with the tools the client was given in the
   Beratungstools add-on (`prefill: "released-tools"`): options whose text is a tool's title (or
   whose code is its id) are chosen, also for withdrawn tools; the counsellor can change them.
+- A choice on such a page can also be prefilled from the client's answers to an earlier
+  questionnaire (`prefillFrom`: its id or preset key): options with a source `question=option` that
+  those answers hold are chosen. Used are the newest release of it: the client's answers once sent
+  and readable by the counsellor (`shareIf`), otherwise only the counsellor's answers of that release.
 - Required questions are checked per page and again on submit (server side).
 - Definitions are versioned. A draft is changed in place; once a questionnaire was handed out,
   each changed save becomes a new revision. Responses keep the revision they started with, the
@@ -137,14 +148,15 @@ Two uses, agreed with delphi on 2026-12-08:
   "Decision" in the file. The *Nachbefragung* shows the counsellor its answers only with the
   client's consent (`einwilligung_datenweitergabe`, `shareIf`); the counsellor states at the release
   whether the counselling was ended early, for whom it was, the problem areas (prefilled with the
-  registration topic) and the tools given (prefilled from Beratungstools), which steer the client's
+  registration topic and the problem areas of the client's *Einstiegsbefragung*) and the tools given (prefilled from Beratungstools), which steer the client's
   questions.
 - For the *Einstiegsbefragung* the model also knows: several numbers in one question (`numbers`),
   options and rows with their own condition (one row per substance chosen before), groups,
   conditions of which one is enough (`{ any: [...] }`), numbered export variables (`slots`:
   `subcode01` …), matrix rows "n days ago" shown with their date (kept from the first answer, stored
   as `<question>.day`), numbering in the order shown, and counsellor answers prefilled from the
-  registration. The editor keeps these; not all of them can be changed there.
+  registration. The editor keeps these; all but the numbered variables, the rows "n days ago" and
+  conditions on options and rows can be changed there.
 - Deletion: `user.deleted` removes everything a person answered or was given; deleted
   counsellors and admins are replaced in `released_by` / `created_by`.
 - Data: MariaDB, own schema `befragungen` in the platform's MariaDB (created by a job in the infra,
@@ -175,9 +187,7 @@ Two uses, agreed with delphi on 2026-12-08:
   `dauer_angeho01`–`14`; `ktbegpg01`–`15` list only the games chosen before, numbered by game;
   `suizid` is only stored for now; the privacy link is the platform's; grams of pure alcohol per
   day as `alktag1gramm` … `alktag7gramm` (0.8 g/ml).
-- *Nachbefragung*, beyond the model: a closing text depending on an answer, question texts per
-  group, and the problem areas of the client's *Einstiegsbefragung* (the counsellor adds them by
-  hand). Invitation by e-mail, the second mail after 7 days and the invitation to t2 after 6
+- *Nachbefragung*: invitation by e-mail, the second mail after 7 days and the invitation to t2 after 6
   months need the core.
 
 ## Development

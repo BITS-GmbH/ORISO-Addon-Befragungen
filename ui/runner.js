@@ -2,8 +2,10 @@
 // a review before sending. Also the read-only list of answers.
 import {
 	cleanAnswers,
+	closingText,
 	counsellorPart,
 	dayKey,
+	decimalsOf,
 	formatAnswer,
 	formatRowNumber,
 	hasCounsellorPart,
@@ -11,6 +13,7 @@ import {
 	isValidAnswer,
 	missingRequired,
 	otherKey,
+	questionHelp,
 	questionLabel,
 	questionsOf,
 	rowLabel,
@@ -31,9 +34,10 @@ const today = () => {
 	return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
 };
 
-/** The question with only the options and rows these answers show. */
+/** The question with only the options and rows these answers show, and the help of its text variant. */
 const visiblePart = (question, answers, shown) => ({
 	...question,
+	help: questionHelp(question, answers),
 	...(question.options ? { options: shownOptions(question, answers, shown) } : {}),
 	...(question.rows ? { rows: shownRows(question, answers, shown) } : {})
 });
@@ -66,6 +70,54 @@ const toggle = (options, selected, option, checked) => {
 	const exclusive = new Set(options.filter((candidate) => candidate.exclusive).map((candidate) => candidate.id));
 	return [...selected.filter((id) => !exclusive.has(id)), option.id];
 };
+
+/** The step of a number input for the decimals a question allows. */
+const stepOf = (decimals) => (decimals > 0 ? 1 / 10 ** decimals : 1);
+
+/** A multiple choice shown as a drop-down list: the chosen options as its summary, check boxes inside. */
+function DropdownChoices(props) {
+	const { question, value } = props;
+	const chosen = question.options.filter((option) => Array.isArray(value) && value.includes(option.id));
+	return h(
+		'details',
+		{ className: 'bf-details bf-dropdown' },
+		h('summary', null, chosen.length ? chosen.map((option) => option.label).join(', ') : 'Bitte auswählen'),
+		h(Choices, { ...props, multiple: true })
+	);
+}
+
+/** Options to put in order: the order shown is the answer once moved or confirmed. */
+function Ranking({ question, value, onChange, disabled }) {
+	const ids = question.options.map((option) => option.id);
+	const order = Array.isArray(value) && value.length === ids.length && ids.every((id) => value.includes(id)) ? value : ids;
+	const byId = new Map(question.options.map((option) => [option.id, option]));
+	const move = (index, delta) => {
+		const next = [...order];
+		[next[index], next[index + delta]] = [next[index + delta], next[index]];
+		onChange(next);
+	};
+	return h(
+		'div',
+		{ className: 'bf-stack bf-stack--tight' },
+		h(
+			'ol',
+			{ className: 'bf-ranking', 'aria-labelledby': `bf-${question.id}-label` },
+			order.map((id, index) =>
+				h(
+					'li',
+					{ key: id, className: cx('bf-choice', value && 'bf-choice--checked') },
+					h('span', { className: 'bf-ranking__place' }, `${index + 1}.`),
+					h('span', { className: 'bf-grow' }, byId.get(id)?.label),
+					h('button', { type: 'button', className: 'bf-icon-btn', 'aria-label': `${byId.get(id)?.label} nach oben`, disabled: disabled || index === 0, onClick: () => move(index, -1) }, icon('up')),
+					h('button', { type: 'button', className: 'bf-icon-btn', 'aria-label': `${byId.get(id)?.label} nach unten`, disabled: disabled || index === order.length - 1, onClick: () => move(index, 1) }, icon('down'))
+				)
+			)
+		),
+		value
+			? null
+			: h('div', null, h(Button, { kind: 'text', disabled, onClick: () => onChange(order) }, 'Diese Reihenfolge übernehmen'))
+	);
+}
 
 function Choices({ question, value, onChange, disabled, multiple, answers, onOther }) {
 	const selected = multiple ? (Array.isArray(value) ? value : []) : value;
@@ -218,7 +270,7 @@ function Numbers({ question, value, onChange, disabled }) {
 											className: 'bf-input bf-input--number',
 											min: row.min ?? undefined,
 											max: row.max ?? undefined,
-											step: 1,
+											step: stepOf(decimalsOf(question)),
 											value: given[row.id] ?? '',
 											disabled: closed,
 											onChange: (e) => set(row.id, e.target.value === '' ? undefined : Number(e.target.value))
@@ -273,7 +325,11 @@ export function QuestionInput({ question, value, onChange, disabled, answers, on
 		case 'single':
 			return h(Choices, { question, value, onChange, disabled, answers, onOther });
 		case 'multi':
-			return h(Choices, { question, value, onChange, disabled, multiple: true, answers, onOther });
+			return h(question.display === 'dropdown' ? DropdownChoices : Choices, { question, value, onChange, disabled, multiple: true, answers, onOther });
+		case 'ranking':
+			return h(Ranking, { question, value, onChange, disabled });
+		case 'time':
+			return h('input', { id, type: 'time', className: 'bf-input bf-input--short', value: value ?? '', disabled, onChange: (e) => onChange(e.target.value || undefined) });
 		case 'matrix':
 			return h(Matrix, { question, value, onChange, disabled, answers, onDay });
 		case 'numbers':
@@ -295,17 +351,23 @@ export function QuestionInput({ question, value, onChange, disabled, answers, on
 			);
 		}
 		case 'number':
-			return h('input', {
-				id,
-				type: 'number',
-				inputMode: 'decimal',
-				className: 'bf-input bf-input--short',
-				value: value ?? '',
-				min: question.min ?? undefined,
-				max: question.max ?? undefined,
-				disabled,
-				onChange: (e) => onChange(e.target.value === '' ? undefined : e.target.value)
-			});
+			return h(
+				'span',
+				{ className: 'bf-number' },
+				h('input', {
+					id,
+					type: 'number',
+					inputMode: question.decimals === 0 ? 'numeric' : 'decimal',
+					className: 'bf-input bf-input--short',
+					value: value ?? '',
+					min: question.min ?? undefined,
+					max: question.max ?? undefined,
+					step: Number.isInteger(question.decimals) ? stepOf(question.decimals) : 'any',
+					disabled,
+					onChange: (e) => onChange(e.target.value === '' ? undefined : e.target.value)
+				}),
+				question.unit || null
+			);
 		case 'date':
 			return h('input', { id, type: 'date', className: 'bf-input bf-input--short', value: value ?? '', disabled, onChange: (e) => onChange(e.target.value || undefined) });
 		default:
@@ -313,11 +375,24 @@ export function QuestionInput({ question, value, onChange, disabled, answers, on
 	}
 }
 
+const multiHint = (question) =>
+	question.min && question.max
+		? `Mehrere Antworten möglich, mindestens ${question.min} und höchstens ${question.max}`
+		: question.min
+			? `Mehrere Antworten möglich, mindestens ${question.min}`
+			: question.max
+				? `Mehrere Antworten möglich, höchstens ${question.max}`
+				: 'Mehrere Antworten möglich';
+
 const rangeHint = (question) => {
 	if (question.type === 'numbers') {
 		const rows = question.inMonths ? [] : question.rows.filter((row) => !row.check);
 		const same = rows.length > 0 && rows.every((row) => row.min === rows[0].min && row.max === rows[0].max);
-		return same && rows[0].min !== null && rows[0].max !== null ? `Ganze Zahlen von ${rows[0].min} bis ${rows[0].max}` : null;
+		const kind = decimalsOf(question) > 0 ? `Zahlen mit bis zu ${decimalsOf(question)} Nachkommastellen` : 'Ganze Zahlen';
+		return same && rows[0].min !== null && rows[0].max !== null ? `${kind} von ${rows[0].min} bis ${rows[0].max}` : null;
+	}
+	if (question.type === 'ranking') {
+		return 'Bringen Sie die Antworten mit den Pfeilen in Ihre Reihenfolge, die wichtigste zuerst.';
 	}
 	if (question.type !== 'number' || (question.min === null && question.max === null)) {
 		return null;
@@ -343,7 +418,7 @@ function Question({ question: whole, shown, number, value, onChange, disabled, m
 		return h(
 			'div',
 			{ className: 'bf-question' },
-			h('div', { className: 'bf-question__label' }, question.label),
+			h('div', { className: 'bf-question__label' }, questionLabel(question, answers)),
 			question.help ? h('div', { className: 'bf-question__help' }, question.help) : null
 		);
 	}
@@ -360,7 +435,7 @@ function Question({ question: whole, shown, number, value, onChange, disabled, m
 			question.required ? h('span', { className: 'bf-required', 'aria-label': 'Pflichtfrage' }, '*') : null
 		),
 		question.help ? h('div', { className: 'bf-question__help' }, question.help) : null,
-		question.type === 'multi' ? h('div', { className: 'bf-question__help' }, question.max ? `Mehrere Antworten möglich, höchstens ${question.max}` : 'Mehrere Antworten möglich') : null,
+		question.type === 'multi' ? h('div', { className: 'bf-question__help' }, multiHint(question)) : null,
 		hint ? h('div', { className: 'bf-question__help' }, hint) : null,
 		h(QuestionInput, { question, value, onChange, disabled, answers, onOther, onDay }),
 		invalid ? h('div', { className: 'bf-question__error' }, 'Diese Angabe ist nicht gültig.') : null,
@@ -696,7 +771,7 @@ export function Runner({ definition, initialAnswers = {}, initialPage = 0, infor
 			'div',
 			{ className: 'bf-stack' },
 			h(Notice, { kind: 'success', title: 'Vielen Dank!' }, tx(informal, 'Ihre Antworten wurden gesendet.', 'Deine Antworten wurden gesendet.')),
-			definition.outro ? h('p', { className: 'bf-pre' }, definition.outro) : null,
+			closingText(definition, answers) ? h('p', { className: 'bf-pre' }, closingText(definition, answers)) : null,
 			onClose ? h('div', { className: 'bf-row' }, h(Button, { kind: 'outlined', iconName: 'back', onClick: onClose }, 'Zur Übersicht')) : null
 		);
 	}

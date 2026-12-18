@@ -340,6 +340,10 @@ export const createStore = (pool) => {
 				return { assignment: toAssignment(row), created: true };
 			});
 		},
+		/** The questionnaire a preset was seeded as, or null. */
+		async presetQuestionnaireId(key) {
+			return (await one('SELECT questionnaire_id FROM presets WHERE preset_key = ?', [key]))?.questionnaire_id ?? null;
+		},
 		async assignment(id) {
 			return toAssignment(await one('SELECT * FROM assignments WHERE id = ?', [id]));
 		},

@@ -275,7 +275,8 @@ export const einstiegsbefragung = {
 		// Agreed 2026-12-17: the specification's "[Link zur Datenschutzerklärung]" is the platform's privacy policy.
 		privacyLink: true,
 		numbered: true,
-		export: { fileName: 'digisucht_einstiegsbefragung', delimiter: ',', missing: { choice: '0', multi: '0', number: '0', text: '' } },
+		// Decision: measurement point t0, before the Nachbefragung t1 and t2.
+		export: { fileName: 'digisucht_einstiegsbefragung', timepoint: 't0', delimiter: ',', missing: { choice: '0', multi: '0', number: '0', text: '' } },
 		pages: [
 			{
 				id: 'freigabe',

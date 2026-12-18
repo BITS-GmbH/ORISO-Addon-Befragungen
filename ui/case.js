@@ -37,7 +37,7 @@ function ReleaseAnswers({ api, id, informal, data, onClose, onReleased }) {
 	const [missing, setMissing] = useState(new Set());
 	const [sending, setSending] = useState(false);
 	const [error, setError] = useState(null);
-	const { title, definition, profile, releasedTools } = data;
+	const { title, definition, profile, releasedTools, earlierFrom } = data;
 	const relation = relationOf(profile);
 	const change = (key, value) => {
 		setAnswers((previous) => {
@@ -88,6 +88,9 @@ function ReleaseAnswers({ api, id, informal, data, onClose, onReleased }) {
 					{ title: 'Im Add-on Beratungstools bekommen' },
 					`${releasedTools.map((tool) => (tool.withdrawnAt ? `${tool.title} (zurückgenommen)` : tool.title)).join(', ')}. Passende Antworten sind vorausgewählt.`
 				)
+			: null,
+		earlierFrom?.length
+			? h(Notice, { title: 'Aus früheren Fragebögen' }, `Passende Antworten aus ${earlierFrom.map((name) => `„${name}“`).join(', ')} sind vorausgewählt. Bitte prüfen und ergänzen.`)
 			: null,
 		h(QuestionForm, { definition, answers, onChange: change, missing, disabled: sending }),
 		error ? h(Notice, { kind: 'error', title: error }) : null,

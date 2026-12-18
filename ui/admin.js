@@ -215,7 +215,7 @@ const conditionOn = (target) =>
 		? { question: target.id, op: 'eq', value: target.min ?? 0 }
 		: { question: target.id, ...(target.type === 'matrix' ? { row: target.rows[0]?.id } : {}), anyOf: [] };
 
-function ConditionRow({ condition, candidates, onChange, onRemove, first, any }) {
+function ConditionRow({ condition, candidates, onChange, onRemove, first, any, lead = 'Nur anzeigen, wenn bei' }) {
 	const target = candidates.find((candidate) => candidate.id === condition.question) ?? candidates[0];
 	const numeric = QUESTION_TYPES[target.type].answer === 'number';
 	const anyOf = condition.anyOf ?? [];
@@ -225,7 +225,7 @@ function ConditionRow({ condition, candidates, onChange, onRemove, first, any })
 		h(
 			'div',
 			{ className: 'bf-row' },
-			h('span', { className: 'bf-small' }, first ? 'Nur anzeigen, wenn bei' : any ? 'oder bei' : 'und bei'),
+			h('span', { className: 'bf-small' }, first ? lead : any ? 'oder bei' : 'und bei'),
 			h(
 				'select',
 				{ className: 'bf-select bf-grow', value: target.id, onChange: (e) => onChange(conditionOn(candidates.find((candidate) => candidate.id === e.target.value))) },
@@ -289,7 +289,7 @@ function ConditionRow({ condition, candidates, onChange, onRemove, first, any })
 }
 
 /** Conditions of a page or question; of several all must hold, or one is enough. */
-function ConditionEditor({ value, candidates, onChange }) {
+function ConditionEditor({ value, candidates, onChange, start = 'Nur anzeigen, wenn …', lead }) {
 	const usable = candidates.filter(canBeCondition);
 	if (usable.length === 0) {
 		return null;
@@ -298,7 +298,7 @@ function ConditionEditor({ value, candidates, onChange }) {
 	const any = isAny(value);
 	const store = (next, either = any) => onChange(next.length === 0 ? null : next.length === 1 ? next[0] : either ? { any: next } : { all: next });
 	if (list.length === 0) {
-		return h(Button, { kind: 'text', onClick: () => store([conditionOn(usable[0])]) }, 'Nur anzeigen, wenn …');
+		return h(Button, { kind: 'text', onClick: () => store([conditionOn(usable[0])]) }, start);
 	}
 	return h(
 		'div',
@@ -310,6 +310,7 @@ function ConditionEditor({ value, candidates, onChange }) {
 				candidates: usable,
 				first: index === 0,
 				any,
+				lead,
 				onChange: (next) => store(list.map((entry, i) => (i === index ? next : entry))),
 				onRemove: () => store(list.filter((_, i) => i !== index))
 			})
@@ -341,6 +342,7 @@ function OptionsEditor({ question, set }) {
 	const options = question.options ?? [];
 	const matrix = question.type === 'matrix';
 	const multi = question.type === 'multi';
+	const ranking = question.type === 'ranking';
 	const setOption = (option, patch) => set({ options: options.map((o) => (o.id === option.id ? { ...o, ...patch } : o)) });
 	return h(
 		'div',
@@ -378,12 +380,14 @@ function OptionsEditor({ question, set }) {
 					: h(
 							'div',
 							{ className: 'bf-row bf-option-extra' },
-							h(
-								'label',
-								{ className: 'bf-check' },
-								h('input', { type: 'checkbox', checked: option.other === true, onChange: (e) => setOption(option, { other: e.target.checked || undefined }) }),
-								'mit Textfeld („Sonstiges: …“)'
-							),
+							ranking
+								? null
+								: h(
+										'label',
+										{ className: 'bf-check' },
+										h('input', { type: 'checkbox', checked: option.other === true, onChange: (e) => setOption(option, { other: e.target.checked || undefined }) }),
+										'mit Textfeld („Sonstiges: …“)'
+									),
 							multi
 								? h(
 										'label',
@@ -393,14 +397,24 @@ function OptionsEditor({ question, set }) {
 									)
 								: null,
 							conditionNote(option),
-							multi || option.other
+							multi || ranking || option.other
 								? h('input', {
 										className: 'bf-input bf-input--variable',
 										value: option.variable ?? '',
 										maxLength: 64,
-										placeholder: multi ? 'Variable dieser Option' : 'Variable des Textfelds',
-										'aria-label': multi ? 'Variablenname dieser Option im Export' : 'Variablenname des Textfelds im Export',
+										placeholder: multi || ranking ? 'Variable dieser Option' : 'Variable des Textfelds',
+										'aria-label': multi || ranking ? 'Variablenname dieser Option im Export' : 'Variablenname des Textfelds im Export',
 										onChange: (e) => setOption(option, { variable: e.target.value })
+									})
+								: null,
+							question.prefillFrom
+								? h('input', {
+										className: 'bf-input',
+										value: (option.sources ?? []).join(', '),
+										maxLength: 600,
+										placeholder: 'Quellen, z. B. thema=thema01, subcode=sub100',
+										'aria-label': 'Quellen dieser Option: Frage=Option im früheren Fragebogen oder Wert der Registrierung, durch Komma getrennt',
+										onChange: (e) => setOption(option, { sources: e.target.value.split(',').map((entry) => entry.trim()).filter(Boolean) })
 									})
 								: null
 						)
@@ -439,6 +453,7 @@ function RowsEditor({ question, set }) {
 				numbers && !row.check
 					? h('input', { className: 'bf-input bf-input--code', value: row.unit ?? '', maxLength: 50, placeholder: 'Einheit', 'aria-label': 'Einheit', onChange: (e) => setRow(row, { unit: e.target.value }) })
 					: null,
+				numbers && question.total && !row.check ? bound(row, 'weight', 'Gewicht') : null,
 				h('input', {
 					className: 'bf-input bf-input--variable',
 					value: row.variable ?? '',
@@ -452,7 +467,121 @@ function RowsEditor({ question, set }) {
 				h(IconButton, { iconName: 'delete', label: 'Zeile löschen', disabled: rows.length <= 1, onClick: () => set({ rows: rows.filter((r) => r.id !== row.id) }) })
 			)
 		),
-		h('div', null, h(Button, { kind: 'text', iconName: 'add', onClick: () => set({ rows: [...rows, newOption()] }) }, 'Zeile hinzufügen'))
+		h('div', null, h(Button, { kind: 'text', iconName: 'add', onClick: () => set({ rows: [...rows, newOption()] }) }, 'Zeile hinzufügen')),
+		numbers ? h(NumbersSettings, { question, set }) : null
+	);
+}
+
+const decimalsField = (question, set, hint) =>
+	h(
+		Field,
+		{ label: 'Nachkommastellen', hint },
+		h(
+			'select',
+			{ className: 'bf-select', value: question.decimals ?? '', onChange: (e) => set({ decimals: e.target.value === '' ? undefined : Number(e.target.value) }) },
+			question.type === 'number' ? h('option', { value: '' }, 'beliebig') : null,
+			[0, 1, 2, 3, 4].map((count) => h('option', { key: count, value: question.type === 'numbers' && count === 0 ? '' : count }, count === 0 ? 'keine (ganze Zahlen)' : String(count)))
+		)
+	);
+
+/** Decimals of several numbers and the extra export column with their weighted sum. */
+function NumbersSettings({ question, set }) {
+	return h(
+		'div',
+		{ className: 'bf-grid' },
+		decimalsField(question, set),
+		h(
+			'label',
+			{ className: 'bf-check', style: { alignSelf: 'end', paddingBottom: '10px' }, title: 'Eine Exportspalte mit der Summe von Wert × Gewicht über die Zeilen, z. B. Gramm Reinalkohol.' },
+			h('input', { type: 'checkbox', checked: Boolean(question.total), onChange: (e) => set({ total: e.target.checked ? { variable: '', label: '' } : undefined }) }),
+			'Summe mit Gewichten exportieren'
+		),
+		question.total
+			? h(Field, { label: 'Variable der Summe' }, h('input', { className: 'bf-input', value: question.total.variable ?? '', maxLength: 64, onChange: (e) => set({ total: { ...question.total, variable: e.target.value } }) }))
+			: null,
+		question.total
+			? h(Field, { label: 'Bezeichnung der Summe', hint: 'z. B. Gramm Reinalkohol' }, h('input', { className: 'bf-input', value: question.total.label ?? '', maxLength: 300, onChange: (e) => set({ total: { ...question.total, label: e.target.value } }) }))
+			: null
+	);
+}
+
+/** Least and most options of a multiple choice and whether it is shown as a drop-down list. */
+function MultiSettings({ question, set }) {
+	const count = (key) => (e) => set({ [key]: e.target.value === '' ? undefined : Number(e.target.value) });
+	return h(
+		'div',
+		{ className: 'bf-grid' },
+		h(Field, { label: 'Mindestens (optional)', hint: 'Gilt auch, wenn die Frage keine Pflichtfrage ist. Eine ausschließende Option allein reicht.' }, h('input', { type: 'number', min: 2, className: 'bf-input', value: question.min ?? '', onChange: count('min') })),
+		h(Field, { label: 'Höchstens (optional)' }, h('input', { type: 'number', min: 1, className: 'bf-input', value: question.max ?? '', onChange: count('max') })),
+		h(
+			'label',
+			{ className: 'bf-check', style: { alignSelf: 'end', paddingBottom: '10px' } },
+			h('input', { type: 'checkbox', checked: question.display === 'dropdown', onChange: (e) => set({ display: e.target.checked ? 'dropdown' : undefined }) }),
+			'als aufklappbare Liste zeigen'
+		)
+	);
+}
+
+/** Other wordings of a question for the answers so far, e.g. for relatives. */
+function VariantsEditor({ question, candidates, set }) {
+	const variants = question.variants ?? [];
+	const usable = candidates.filter(canBeCondition);
+	if (usable.length === 0 && variants.length === 0) {
+		return null;
+	}
+	const setVariant = (index, patch) => set({ variants: variants.map((variant, i) => (i === index ? { ...variant, ...patch } : variant)) });
+	return h(
+		'details',
+		{ className: 'bf-details', open: variants.length > 0 || undefined },
+		h('summary', null, 'Andere Formulierungen', variants.length ? h('span', { className: 'bf-small bf-muted' }, ` · ${variants.length}`) : null),
+		h(
+			'div',
+			{ className: 'bf-stack bf-stack--tight' },
+			h('p', { className: 'bf-small bf-muted' }, 'Zum Beispiel für Angehörige: Gilt die Bedingung, wird dieser Text statt des Fragetexts gezeigt. Variable und Antworten bleiben gleich, der Export nutzt den Fragetext.'),
+			variants.map((variant, index) =>
+				h(
+					'div',
+					{ key: index, className: 'bf-condition bf-stack bf-stack--tight' },
+					h(ConditionEditor, { value: variant.showIf, candidates, start: 'Bedingung wählen …', lead: 'Wenn bei', onChange: (showIf) => setVariant(index, { showIf: showIf ?? undefined }) }),
+					h(Field, { label: 'Fragetext' }, h('input', { className: 'bf-input', value: variant.label ?? '', maxLength: 1000, onChange: (e) => setVariant(index, { label: e.target.value }) })),
+					h(
+						Field,
+						{ label: 'Hilfetext (optional)', hint: 'Leer: der Hilfetext der Frage' },
+						h('textarea', { className: 'bf-textarea', style: { minHeight: '50px' }, value: variant.help ?? '', maxLength: 2000, onChange: (e) => setVariant(index, { help: e.target.value || undefined }) })
+					),
+					h('div', null, h(Button, { kind: 'text', iconName: 'delete', onClick: () => set({ variants: variants.filter((_, i) => i !== index) }) }, 'Formulierung entfernen'))
+				)
+			),
+			variants.length < LIMITS.conditions && usable.length > 0
+				? h('div', null, h(Button, { kind: 'text', iconName: 'add', onClick: () => set({ variants: [...variants, { showIf: conditionOn(usable[0]), label: '' }] }) }, 'Formulierung hinzufügen'))
+				: null
+		)
+	);
+}
+
+/** Closing texts that replace the closing when their condition holds, e.g. after a consent. */
+function ClosingsEditor({ definition, set }) {
+	const closings = definition.closings ?? [];
+	const candidates = questionsOf(definition).filter(canBeCondition);
+	if (candidates.length === 0 && closings.length === 0) {
+		return null;
+	}
+	const setClosing = (index, patch) => set({ closings: closings.map((closing, i) => (i === index ? { ...closing, ...patch } : closing)) });
+	return h(
+		'div',
+		{ className: 'bf-stack bf-stack--tight' },
+		closings.map((closing, index) =>
+			h(
+				'div',
+				{ key: index, className: 'bf-condition bf-stack bf-stack--tight' },
+				h(ConditionEditor, { value: closing.showIf, candidates, start: 'Bedingung wählen …', lead: 'Stattdessen, wenn bei', onChange: (showIf) => setClosing(index, { showIf: showIf ?? undefined }) }),
+				h('textarea', { className: 'bf-textarea', style: { minHeight: '60px' }, value: closing.text ?? '', maxLength: 3000, 'aria-label': 'Abschlusstext', onChange: (e) => setClosing(index, { text: e.target.value }) }),
+				h('div', null, h(Button, { kind: 'text', iconName: 'delete', onClick: () => set({ closings: closings.filter((_, i) => i !== index) }) }, 'Abschlusstext entfernen'))
+			)
+		),
+		closings.length < LIMITS.conditions && candidates.length > 0
+			? h('div', null, h(Button, { kind: 'text', iconName: 'add', onClick: () => set({ closings: [...closings, { showIf: conditionOn(candidates[0]), text: '' }] }) }, 'Abschlusstext mit Bedingung'))
+			: null
 	);
 }
 
@@ -465,6 +594,8 @@ function RangeEditor({ question, set }) {
 		{ className: 'bf-grid' },
 		h(Field, { label: slider ? 'Kleinster Wert' : 'Kleinster Wert (optional)' }, h('input', { type: 'number', className: 'bf-input', value: question.min ?? '', onChange: number('min') })),
 		h(Field, { label: slider ? 'Größter Wert' : 'Größter Wert (optional)' }, h('input', { type: 'number', className: 'bf-input', value: question.max ?? '', onChange: number('max') })),
+		slider ? null : h(Field, { label: 'Einheit (optional)', hint: 'z. B. kg, Stunden' }, h('input', { className: 'bf-input', value: question.unit ?? '', maxLength: 50, onChange: (e) => set({ unit: e.target.value || undefined }) })),
+		slider ? null : decimalsField(question, set),
 		slider
 			? h(Field, { label: 'Beschriftung links', hint: 'z. B. sehr schlecht' }, h('input', { className: 'bf-input', value: question.minLabel ?? '', maxLength: 300, onChange: (e) => set({ minLabel: e.target.value }) }))
 			: null,
@@ -551,7 +682,8 @@ function QuestionEditor({ question, index, count, candidates, onChange, onMove, 
 		h(Field, { label: question.type === 'info' ? 'Text' : 'Hilfetext (optional)' }, h('textarea', { className: 'bf-textarea', style: { minHeight: '60px' }, value: question.help, maxLength: 2000, onChange: (e) => set({ help: e.target.value }) })),
 		type.answer === 'matrix' || type.answer === 'numbers' ? h(RowsEditor, { question, set }) : null,
 		type.options ? h(OptionsEditor, { question, set }) : null,
-		byCounsellor && type.options && question.type !== 'matrix'
+		question.type === 'multi' ? h(MultiSettings, { question, set }) : null,
+		byCounsellor && type.choice
 			? h(
 					Field,
 					{ label: 'Vorausfüllen mit', hint: 'Vorausgewählt wird die Antwortoption mit demselben Text, z. B. dem Namen des Themas oder Tools. Die Beratung kann die Auswahl ändern.' },
@@ -565,7 +697,18 @@ function QuestionEditor({ question, index, count, candidates, onChange, onMove, 
 					)
 				)
 			: null,
+		byCounsellor && type.choice
+			? h(
+					Field,
+					{
+						label: 'Zusätzlich vorausfüllen aus einem früheren Fragebogen (optional)',
+						hint: 'ID oder Preset-Schlüssel, z. B. digisucht-einstiegsbefragung. Jede Option bekommt dann Quellen „Frage=Option“ des früheren Fragebogens; gewählt wird, was die ratsuchende Person dort angegeben hat und die Beratung sehen darf.'
+					},
+					h('input', { className: 'bf-input', value: question.prefillFrom ?? '', maxLength: 100, onChange: (e) => set({ prefillFrom: e.target.value.trim() || undefined }) })
+				)
+			: null,
 		question.type === 'number' || question.type === 'slider' ? h(RangeEditor, { question, set }) : null,
+		h(VariantsEditor, { question, candidates, set }),
 		type.answer ? h(QuestionExport, { question, set }) : null,
 		h(ConditionEditor, { value: question.showIf, candidates, onChange: (showIf) => set({ showIf: showIf ?? undefined }) })
 	);
@@ -585,6 +728,11 @@ function ExportSettings({ value, onChange }) {
 				Field,
 				{ label: 'Dateiname', hint: 'ohne .csv; leer: befragung-<ID>-codes-<Datum>' },
 				h('input', { className: 'bf-input', value: value.fileName ?? '', maxLength: 100, onChange: (e) => onChange({ ...value, fileName: e.target.value }) })
+			),
+			h(
+				Field,
+				{ label: 'Messzeitpunkt (optional)', hint: 'z. B. t0, t1; steht in jeder Zeile des Exports' },
+				h('input', { className: 'bf-input', value: value.timepoint ?? '', maxLength: 20, onChange: (e) => onChange({ ...value, timepoint: e.target.value || undefined }) })
 			),
 			h(
 				Field,
@@ -670,6 +818,7 @@ function DefinitionEditor({ definition, onChange, kind }) {
 				'Link zur Datenschutzerklärung der Plattform unter der Einleitung zeigen'
 			),
 			h(Field, { label: 'Abschluss (optional)', hint: 'Text nach dem Absenden.' }, h('textarea', { className: 'bf-textarea', style: { minHeight: '60px' }, value: definition.outro ?? '', maxLength: 3000, onChange: (e) => set({ outro: e.target.value }) })),
+			h(ClosingsEditor, { definition, set }),
 			kind === 'instrument' ? h(ShareSetting, { definition, onChange: (shareIf) => set({ shareIf }) }) : null,
 			h(ExportSettings, { value: definition.export ?? {}, onChange: (value) => set({ export: value }) })
 		),
@@ -988,8 +1137,17 @@ function Results({ api, notify, id, onClose, onEdit }) {
 											)
 									)
 								: null,
+							question.places && question.answered
+								? h(
+										'ul',
+										{ className: 'bf-texts' },
+										[...question.places]
+											.sort((a, b) => (a.mean ?? Infinity) - (b.mean ?? Infinity))
+											.map((place) => h('li', { key: place.id }, `${place.label}: mittlerer Platz ${place.mean}`))
+									)
+								: null,
 							(question.type === 'number' || question.type === 'slider') && question.answered
-							? h('div', { className: 'bf-row' }, `Minimum ${question.min}`, h('span', { className: 'bf-muted' }, '·'), `Mittelwert ${question.mean}`, h('span', { className: 'bf-muted' }, '·'), `Maximum ${question.max}`)
+							? h('div', { className: 'bf-row' }, `Minimum ${question.min}`, h('span', { className: 'bf-muted' }, '·'), `Mittelwert ${question.mean}`, h('span', { className: 'bf-muted' }, '·'), `Maximum ${question.max}`, question.unit ? ` ${question.unit}` : null)
 							: null,
 						question.texts?.length ? h('ul', { className: 'bf-texts' }, question.texts.map((text, i) => h('li', { key: i }, text))) : null
 					)
