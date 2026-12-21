@@ -231,6 +231,8 @@ npm run preview   # http://localhost:5180: real backend on befragungen with exam
 | `ADDONSERVICE_URL` | `http://addonservice:8090` | JWKS and host API |
 | `DATABASE_URL` | (required) | `mariadb://user:password@host:3306/befragungen` |
 | `GLOBAL_TENANT_ID` | `0` | Tenant whose `tenant-admin`s are global admins |
+| `SERVICE_TOKEN_FILE` | `/var/run/secrets/oriso/addonservice/token` | Projected service account token (audience `oriso-addonservice`, service account `befragungen`) for the add-on's own token, to notify users on its own schedule |
+| `ADDON_SERVICE_SECRET` | | Instead of the file outside the cluster: the secret configured in the AddonService (`ADDONS_SERVICEACCESS_STATICSECRETS_BEFRAGUNGEN`) |
 | `PORT` | `8080` | |
 
 Images: `harbor.mybits.dev/digisucht/addon-befragungen:<version>-<sha>`, built on every push to

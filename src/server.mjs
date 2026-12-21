@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { createApp } from './app.mjs';
 import { createVerifier } from './auth.mjs';
 import { migrate } from './db/migrate.mjs';
@@ -20,6 +21,19 @@ await migrate(pool);
 const store = createStore(pool);
 await seedPresets(store);
 
+/**
+ * Proves to the AddonService that this is the add-on, for a token of its own: the projected service
+ * account token in the cluster, or ADDON_SERVICE_SECRET outside it.
+ */
+const SERVICE_TOKEN_FILE = process.env.SERVICE_TOKEN_FILE ?? '/var/run/secrets/oriso/addonservice/token';
+const serviceCredential = async () => {
+	try {
+		return (await readFile(SERVICE_TOKEN_FILE, 'utf8')).trim() || null;
+	} catch {
+		return process.env.ADDON_SERVICE_SECRET || null;
+	}
+};
+
 const verify = createVerifier({
 	jwksUrl: `${ADDONSERVICE}/addons/.well-known/jwks.json`,
 	issuer: process.env.ADDONSERVICE_ISSUER ?? 'oriso-addonservice',
@@ -29,7 +43,11 @@ const verify = createVerifier({
 const server = createApp({
 	store,
 	verify,
-	host: createHost({ url: `${ADDONSERVICE}/addons/host` }),
+	host: createHost({
+		url: `${ADDONSERVICE}/addons/host`,
+		serviceTokenUrl: `${ADDONSERVICE}/addons/service-token`,
+		credential: serviceCredential
+	}),
 	// Optional: the Beratungstools add-on in the cluster, to prefill the tools a client was given.
 	tools: process.env.BERATUNGSTOOLS_URL ? createTools({ url: process.env.BERATUNGSTOOLS_URL }) : null,
 	globalTenantId: Number(process.env.GLOBAL_TENANT_ID ?? 0)

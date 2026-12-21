@@ -1,5 +1,12 @@
-/** Calls to the AddonService host API, made with the add-on token of the request being handled. */
-export const createHost = ({ url, fetchImpl = fetch, timeoutMs = 2000 }) => {
+/**
+ * Calls to the AddonService host API, made with the add-on token of the request being handled, or
+ * for work on the add-on's own schedule with a token of its own (`notifyUser`).
+ *
+ * @param serviceTokenUrl `POST /addons/service-token` of the AddonService
+ * @param credential what proves the add-on's identity there: its Kubernetes service account token
+ *   (read anew each time, the kubelet renews it) or, outside the cluster, a configured secret
+ */
+export const createHost = ({ url, serviceTokenUrl = null, credential = async () => null, fetchImpl = fetch, timeoutMs = 2000 }) => {
 	const request = (path, claims, init = {}) =>
 		fetchImpl(`${url}${path}`, {
 			...init,
@@ -46,6 +53,39 @@ export const createHost = ({ url, fetchImpl = fetch, timeoutMs = 2000 }) => {
 		return ok(status);
 	};
 
+	/** The add-on's own tokens per Träger, kept until shortly before they expire. */
+	const ownTokens = new Map();
+
+	const ownToken = async (tenantId) => {
+		const cached = ownTokens.get(tenantId);
+		if (cached && cached.until > Date.now()) {
+			return cached.token;
+		}
+		const secret = serviceTokenUrl ? await credential() : null;
+		if (!secret) {
+			console.warn('no credential for a token of the add-on itself');
+			return null;
+		}
+		try {
+			const response = await fetchImpl(serviceTokenUrl, {
+				method: 'POST',
+				headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+				body: JSON.stringify({ tenantId }),
+				signal: AbortSignal.timeout(timeoutMs)
+			});
+			if (!response.ok) {
+				console.warn(`service token for Träger ${tenantId}: ${response.status}`);
+				return null;
+			}
+			const { token, expiresIn } = await response.json();
+			ownTokens.set(tenantId, { token, until: Date.now() + Math.max(0, Number(expiresIn) - 30) * 1000 });
+			return token;
+		} catch (error) {
+			console.warn(`service token for Träger ${tenantId} failed: ${error.message}`);
+			return null;
+		}
+	};
+
 	const getJson = async (path, claims) => {
 		try {
 			const response = await request(path, claims);
@@ -69,6 +109,18 @@ export const createHost = ({ url, fetchImpl = fetch, timeoutMs = 2000 }) => {
 			return context?.clientProfile && typeof context.clientProfile === 'object' ? context.clientProfile : null;
 		},
 		notify,
+		/**
+		 * Notifies a user by id with the add-on's own token, for work on its own schedule (no request
+		 * of the user behind it). Navigation slots only. False if no token or not delivered.
+		 */
+		notifyUser: async (tenantId, userId, notification) => {
+			const token = await ownToken(tenantId);
+			if (!token) {
+				return false;
+			}
+			const { recipient, ...rest } = notification;
+			return notify({ token }, { ...rest, recipient: 'user', userId });
+		},
 		audit: async (claims, entry) => ok(await post('/audit', claims, entry))
 	};
 };
