@@ -597,7 +597,7 @@ export const createApp = ({
 				const title = titleOf(questionnaire);
 				await Promise.all([
 					host.audit(claims, releasedAudit(title)),
-					host.notify(claims, releaseNotification(isInformal(claims), title, assignment.id))
+					host.notify(claims, releaseNotification(isInformal(claims), title, assignment.id, questionnaire.definition?.invitation))
 				]);
 			}
 			return json(res, created ? 201 : 200, { id: assignment.id, created, ...(await caseState(tenantId, claims.askerId)) });
@@ -626,7 +626,7 @@ export const createApp = ({
 				return json(res, 409, { error: 'reminded', message: 'Die Erinnerung wurde schon verschickt.' });
 			}
 			const title = titleOf(questionnaire);
-			const sent = host ? await host.notify(claims, reminderNotification(isInformal(claims), title, assignment.id)) : true;
+			const sent = host ? await host.notify(claims, reminderNotification(isInformal(claims), title, assignment.id, questionnaire.definition?.invitation)) : true;
 			if (!sent) {
 				await store.unmarkReminded(assignment.id);
 				return json(res, 502, { error: 'not delivered', message: 'Die Erinnerung konnte nicht verschickt werden.' });

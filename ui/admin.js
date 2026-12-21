@@ -804,6 +804,30 @@ function ShareSetting({ definition, onChange }) {
 	);
 }
 
+/**
+ * The e-mail at the release and with the reminder. Empty, the client gets the platform's neutral
+ * "new message" mail. The platform adds the button and the whole link under the text.
+ */
+function InvitationSettings({ value, onChange }) {
+	const set = (patch) => {
+		const next = { ...value, ...patch };
+		onChange(next.subject || next.text ? next : undefined);
+	};
+	return h(
+		'div',
+		{ className: 'bf-stack' },
+		h(Field, { label: 'Einladungs-E-Mail: Betreff (optional)', hint: 'Ohne Betreff und Text bekommt die ratsuchende Person die neutrale E-Mail der Plattform.' }, h('input', { className: 'bf-input', value: value.subject ?? '', maxLength: 120, onChange: (e) => set({ subject: e.target.value }) })),
+		h(
+			Field,
+			{
+				label: 'Einladungs-E-Mail: Text',
+				hint: '{{username}} wird durch den Benutzernamen ersetzt. Eine Leerzeile beginnt einen Absatz. Links nur als https-Adresse. Den Button und den Link zum Fragebogen setzt die Plattform selbst unter den Text. Die Erinnerung verschickt dieselbe E-Mail noch einmal.'
+			},
+			h('textarea', { className: 'bf-textarea', value: value.text ?? '', maxLength: 2000, onChange: (e) => set({ text: e.target.value }) })
+		)
+	);
+}
+
 function DefinitionEditor({ definition, onChange, kind }) {
 	const set = (patch) => onChange({ ...definition, ...patch });
 	const setPage = (pageIndex, page) => set({ pages: definition.pages.map((p, i) => (i === pageIndex ? page : p)) });
@@ -826,6 +850,7 @@ function DefinitionEditor({ definition, onChange, kind }) {
 			h(Field, { label: 'Abschluss (optional)', hint: 'Text nach dem Absenden.' }, h('textarea', { className: 'bf-textarea', style: { minHeight: '60px' }, value: definition.outro ?? '', maxLength: 3000, onChange: (e) => set({ outro: e.target.value }) })),
 			h(ClosingsEditor, { definition, set }),
 			kind === 'instrument' ? h(ShareSetting, { definition, onChange: (shareIf) => set({ shareIf }) }) : null,
+			kind === 'instrument' ? h(InvitationSettings, { value: definition.invitation ?? {}, onChange: (invitation) => set({ invitation }) }) : null,
 			h(ExportSettings, { value: definition.export ?? {}, onChange: (value) => set({ export: value }) })
 		),
 		definition.pages.map((page, pageIndex) => {

@@ -4,9 +4,11 @@ export const isInformal = (claims) => claims.informal === true || claims.formalL
 
 /**
  * Title is shown in notifications only when the counsellor released it, never answers. The button
- * opens the questionnaire; its param is the release id, no personal data.
+ * opens the questionnaire; its param is the release id, no personal data. With the definition's
+ * `invitation` the e-mail carries that text instead of the platform's neutral one (a host that
+ * refuses it gets the notification without, see host.mjs).
  */
-export const releaseNotification = (informal, title, assignmentId) => ({
+export const releaseNotification = (informal, title, assignmentId, invitation = null) => ({
 	recipient: 'asker',
 	appId: PARTICIPATE_APP,
 	important: true,
@@ -23,12 +25,18 @@ export const releaseNotification = (informal, title, assignmentId) => ({
 			label: { de: 'Jetzt ausfüllen', en: 'Fill in now' },
 			target: { appId: PARTICIPATE_APP, slot: 'asker.navigation', params: { item: `a-${assignmentId}` } }
 		}
-	]
+	],
+	...(invitation?.subject && invitation?.text
+		? { email: { subject: { de: invitation.subject }, text: { de: invitation.text }, button: { de: 'Zum Fragebogen' } } }
+		: {})
 });
 
-/** The one reminder of a release the client has not sent yet; the counsellor sends it. */
-export const reminderNotification = (informal, title, assignmentId) => ({
-	...releaseNotification(informal, title, assignmentId),
+/**
+ * The one reminder of a release the client has not sent yet; the counsellor sends it. The e-mail is
+ * the invitation again (delphi: the same e-mail once more).
+ */
+export const reminderNotification = (informal, title, assignmentId, invitation = null) => ({
+	...releaseNotification(informal, title, assignmentId, invitation),
 	title: { de: 'Erinnerung: Fragebogen', en: 'Reminder: questionnaire' },
 	text: {
 		de: informal

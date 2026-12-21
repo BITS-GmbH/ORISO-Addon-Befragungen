@@ -240,6 +240,19 @@ export const nachbefragung = {
 			}
 		],
 		numbered: true,
+		// 2.1.1, the invitation e-mail. [Benutzername] is the platform's placeholder. Decision: the
+		// sentence with the link and the link itself are left out; the platform puts the button and
+		// the whole link under the text, so they come before the greeting, not after it.
+		invitation: {
+			subject: 'Feedback zur Beratung auf der DigiSucht Plattform',
+			text: [
+				'Liebe/r {{username}},',
+				'Sie haben die Beratung auf der DigiSucht Plattform abgeschlossen. Wir möchten gerne von Ihnen wissen, wie Sie die Beratung einschätzen und ob sie Ihnen dabei helfen konnte, Ihre Probleme zu bewältigen.',
+				'Die Befragung dauert circa 5-10 Minuten. Die Teilnahme ist freiwillig und Ihre Angaben werden anonym ausgewertet. Mit Ihrer Rückmeldung helfen Sie uns, die Beratung weiterzuentwickeln und zu verbessern.',
+				'Vielen Dank für Ihre Rückmeldung!',
+				'Viele Grüße\nIhr DigiSucht-Team'
+			].join('\n\n')
+		},
 		// The counsellor reads the answers only with the client's consent (einwilligung_datenweitergabe = ja).
 		shareIf: { question: 'einwilligung_datenweitergabe', anyOf: ['einwilligung_datenweitergabe_2'] },
 		export: { fileName: 'digisucht_nachbefragung_t1', timepoint: 't1', delimiter: ',', missing: { choice: '9', multi: '9', number: '99', text: '' } },

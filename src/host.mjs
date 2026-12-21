@@ -28,11 +28,17 @@ export const createHost = ({ url, fetchImpl = fetch, timeoutMs = 2000 }) => {
 	const ok = (status) => status >= 200 && status < 300;
 
 	/**
-	 * Sends a notification. A host before notification actions refuses `actions` with 400; the
+	 * Sends a notification. A host that finds the add-on's own e-mail unfit refuses it with 400; the
+	 * notification then goes out again without it, with the platform's neutral mail (a host before
+	 * own e-mails ignores the field). A host before notification actions refuses `actions` with 400; the
 	 * notification then goes out again without them, with the app's default button.
 	 */
 	const notify = async (claims, notification) => {
 		const status = await post('/notifications', claims, notification);
+		if (status === 400 && notification.email) {
+			const { email, ...withoutEmail } = notification;
+			return notify(claims, withoutEmail);
+		}
 		if (status === 400 && notification.actions) {
 			const { actions, ...plain } = notification;
 			return ok(await post('/notifications', claims, plain));

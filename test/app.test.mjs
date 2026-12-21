@@ -62,6 +62,8 @@ let toolsCalls = [];
 let ownTools = {};
 // An older host refuses notifications with action buttons.
 let refuseActions = false;
+// A host that finds the add-on's own e-mail unfit.
+let refuseEmail = false;
 let server;
 let hostServer;
 let base;
@@ -101,6 +103,10 @@ const startHost = () =>
 		}
 		const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
 		hostCalls.push({ path: req.url, sub: subOf(req.headers.authorization), body });
+		if (refuseEmail && body.email) {
+			res.writeHead(400, { 'Content-Type': 'application/json' });
+			return res.end('{"error":"email.text.de is longer than 2000 characters"}');
+		}
 		if (refuseActions && body.actions) {
 			res.writeHead(400, { 'Content-Type': 'application/json' });
 			return res.end('{"error":"unknown field actions"}');
@@ -806,6 +812,53 @@ describe('evaluations of a Träger', () => {
 		assert.deepEqual(edited.body.audience.tenantIds, [1]);
 		assert.equal((await call(`/api/admin/questionnaires/${own.id}/export`, { auth: traegerAdmin })).status, 200);
 		await call(`/api/admin/questionnaires/${own.id}/status`, { auth: traegerAdmin, method: 'POST', body: { status: 'closed' } });
+	});
+});
+
+describe('invitation e-mail', () => {
+	const invitation = { subject: 'Ihre Meinung zählt', text: 'Hallo {{username}},\n\nbitte füllen Sie den Fragebogen aus.' };
+
+	it('goes with the release and the reminder', async () => {
+		const instrument = await createPublished('instrument', {}, { ...sample(), invitation });
+		const counsellor = counsellorFor('asker-mail');
+		const released = await call('/api/case/assignments', { auth: counsellor, method: 'POST', body: { questionnaireId: instrument.id } });
+		assert.equal(released.status, 201);
+		const email = { subject: { de: invitation.subject }, text: { de: invitation.text }, button: { de: 'Zum Fragebogen' } };
+		const sent = takeHostCalls().find((c) => c.path.endsWith('/notifications'));
+		assert.deepEqual(sent.body.email, email);
+
+		const start = clock;
+		clock += 8 * 24 * 60 * 60 * 1000;
+		try {
+			const reminded = await call(`/api/case/assignments/${released.body.id}/remind`, { auth: counsellor, method: 'POST' });
+			assert.equal(reminded.status, 200, JSON.stringify(reminded.body));
+			assert.deepEqual(takeHostCalls().find((c) => c.path.endsWith('/notifications')).body.email, email);
+		} finally {
+			clock = start;
+		}
+		await call(`/api/admin/questionnaires/${instrument.id}/status`, { auth: globalAdmin, method: 'POST', body: { status: 'closed' } });
+	});
+
+	it('is dropped when the host refuses it, and the notification still goes out', async () => {
+		const instrument = await createPublished('instrument', {}, { ...sample(), invitation });
+		refuseEmail = true;
+		try {
+			const released = await call('/api/case/assignments', { auth: counsellorFor('asker-nomail'), method: 'POST', body: { questionnaireId: instrument.id } });
+			assert.equal(released.status, 201);
+			const sent = takeHostCalls().filter((c) => c.path.endsWith('/notifications'));
+			assert.deepEqual(sent.map((c) => Boolean(c.body.email)), [true, false]);
+			assert.ok(sent[1].body.actions);
+		} finally {
+			refuseEmail = false;
+		}
+		await call(`/api/admin/questionnaires/${instrument.id}/status`, { auth: globalAdmin, method: 'POST', body: { status: 'closed' } });
+	});
+
+	it('is not sent for a questionnaire without one', async () => {
+		const instrument = await createPublished('instrument');
+		await call('/api/case/assignments', { auth: counsellorFor('asker-plain'), method: 'POST', body: { questionnaireId: instrument.id } });
+		assert.equal(takeHostCalls().find((c) => c.path.endsWith('/notifications')).body.email, undefined);
+		await call(`/api/admin/questionnaires/${instrument.id}/status`, { auth: globalAdmin, method: 'POST', body: { status: 'closed' } });
 	});
 });
 

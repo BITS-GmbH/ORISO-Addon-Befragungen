@@ -175,3 +175,36 @@ describe('prefilling the counsellor questions', () => {
 		assert.deepEqual(prefillAnswers(followUp(), {}), {});
 	});
 });
+
+describe('invitation e-mail', () => {
+	const clean = (invitation) => cleanDefinition({ ...sample(), invitation }, newId);
+
+	it('keeps subject and text, with {{username}} and paragraphs', () => {
+		const { definition, problems } = clean({ subject: ' Ihre Meinung ', text: 'Hallo {{username}},\r\n\r\nz.B. ca. 5 Min., d.h. bis 12:30 Uhr.' });
+		assert.deepEqual(problems, []);
+		assert.deepEqual(definition.invitation, { subject: 'Ihre Meinung', text: 'Hallo {{username}},\n\nz.B. ca. 5 Min., d.h. bis 12:30 Uhr.' });
+	});
+
+	it('is left out when empty', () => {
+		const { definition, problems } = clean({ subject: '', text: '' });
+		assert.deepEqual(problems, []);
+		assert.equal(definition.invitation, undefined);
+	});
+
+	it('needs both subject and text', () => {
+		assert.match(clean({ subject: 'Betreff', text: '' }).problems.join(' '), /Betreff und einen Text/);
+	});
+
+	it('keeps https links and addresses', () => {
+		assert.deepEqual(clean({ subject: 'Neu auf digisucht.de', text: 'Mehr unter https://example.org/info, www.example.org oder team@example.org.' }).problems, []);
+	});
+
+	it('refuses other links, markup and other placeholders', () => {
+		for (const text of ['http://example.org', 'javascript:alert(1)', 'https://bank.example@evil.example/']) {
+			assert.match(clean({ subject: 'Betreff', text }).problems.join(' '), /nur als https-Adresse/, text);
+		}
+		assert.match(clean({ subject: 'Betreff', text: '<b>Hallo</b>' }).problems.join(' '), /spitzen Klammern/);
+		assert.match(clean({ subject: 'Betreff', text: 'Hallo {{loginUrl}}' }).problems.join(' '), /nur \{\{username\}\}/);
+		assert.match(clean({ subject: 'Hallo {{username}}', text: 'Text' }).problems.join(' '), /nur im Text/);
+	});
+});

@@ -34,8 +34,19 @@ export const LIMITS = {
 	text: 300,
 	textarea: 10000,
 	code: 20,
-	fileName: 100
+	fileName: 100,
+	mailSubject: 120,
+	mailText: 2000
 };
+
+/**
+ * A link other than a plain https address, which the platform refuses in an add-on's e-mail text
+ * (same rule as UserService): another scheme, or user info that makes a link pose as another host.
+ */
+const UNSAFE_LINK = /\b(?!https:\/\/)[a-z][a-z0-9+.-]*:\/\/|\b(?:javascript|data|vbscript|file):|https:\/\/[^\s/?#]*@/i;
+
+/** The one placeholder the platform fills in an add-on's e-mail text: the recipient's user name. */
+export const USERNAME_PLACEHOLDER = '{{username}}';
 
 /** Comparisons a condition on a number can make. */
 export const OPERATORS = { eq: '=', ne: '≠', lt: '<', le: '≤', gt: '>', ge: '≥' };
@@ -619,6 +630,27 @@ export const cleanDefinition = (input, newId) => {
 		}
 		return { showIf: closingShowIf, text };
 	});
+	// The e-mail the client gets at the release and with the reminder, instead of the platform's
+	// neutral "new message" mail. The platform adds the button and the visible link.
+	const invitationIn = input?.invitation && typeof input.invitation === 'object' ? input.invitation : {};
+	const invitation = {
+		subject: str(invitationIn.subject, LIMITS.mailSubject),
+		text: str(typeof invitationIn.text === 'string' ? invitationIn.text.replace(/\r\n/g, '\n') : '', LIMITS.mailText)
+	};
+	if (Boolean(invitation.subject) !== Boolean(invitation.text)) {
+		problems.push('Die Einladungs-E-Mail braucht einen Betreff und einen Text.');
+	}
+	for (const [field, value] of [['Betreff', invitation.subject], ['Text', invitation.text]]) {
+		if (UNSAFE_LINK.test(value)) {
+			problems.push(`Einladungs-E-Mail, ${field}: Links nur als https-Adresse; den Link zum Fragebogen setzt die Plattform selbst darunter.`);
+		}
+		if (/[<>]/.test(value)) {
+			problems.push(`Einladungs-E-Mail, ${field}: nur Text, keine spitzen Klammern.`);
+		}
+	}
+	if (/\{\{|\}\}/.test(invitation.subject) || /\{\{|\}\}/.test(invitation.text.replaceAll(USERNAME_PLACEHOLDER, ''))) {
+		problems.push(`Einladungs-E-Mail: Als Platzhalter gibt es nur ${USERNAME_PLACEHOLDER}, und nur im Text.`);
+	}
 	return {
 		definition: {
 			title: str(input?.title, LIMITS.title),
@@ -631,6 +663,7 @@ export const cleanDefinition = (input, newId) => {
 			...(input?.privacyLink === true ? { privacyLink: true } : {}),
 			...(shareIf ? { shareIf } : {}),
 			...(closings.length > 0 && closings.every(Boolean) ? { closings } : {}),
+			...(invitation.subject && invitation.text ? { invitation } : {}),
 			export: {
 				fileName: /^[A-Za-z0-9_.-]*$/.test(fileName) ? fileName : '',
 				// The measurement point of the study (e.g. t0, t1), a column of every row.
