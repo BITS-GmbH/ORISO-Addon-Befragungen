@@ -99,7 +99,7 @@ function Overview({ api, notify, onEdit, onCreate, onResults }) {
 		return h(Loading);
 	}
 	if (!state.data) {
-		return h(Notice, { kind: 'error' }, state.error === 'HTTP 403' ? 'Die Befragungen verwalten globale Admins und Träger-Admins.' : 'Die Befragungen konnten nicht geladen werden.');
+		return h(Notice, { kind: 'error' }, state.error === 'HTTP 403' ? 'Sie haben keine Berechtigung, Befragungen zu verwalten.' : 'Die Befragungen konnten nicht geladen werden.');
 	}
 	// Träger admins build evaluations for their Träger only.
 	const traeger = state.data.scope?.level === 'tenant';

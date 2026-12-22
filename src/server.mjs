@@ -64,7 +64,9 @@ const server = createApp({
 			docs: process.env.DOKUMENTATION_URL ? `${process.env.DOKUMENTATION_URL}/internal/audience` : null
 		}
 	}),
-	globalTenantId: Number(process.env.GLOBAL_TENANT_ID ?? 0)
+	globalTenantId: Number(process.env.GLOBAL_TENANT_ID ?? 0),
+	// Off unless switched on: only global admins manage surveys.
+	tenantAdmins: process.env.TENANT_ADMINS === 'true'
 });
 
 server.listen(port, () => console.log(`${NAME} on :${port}, AddonService ${ADDONSERVICE}`));

@@ -10,7 +10,8 @@ Two uses, agreed with delphi on 2026-12-08:
    counsellor reads the answers. Global admins see the results and export them.
 2. **Evaluations.** Global admins build a survey of their own, address it to clients and/or
    counsellors for a period, optionally filtered (Träger, agency, postcode of clients, and the
-   criteria below), and export the answers. Träger admins do the same for their own Träger.
+   criteria below), and export the answers. Träger admins can do the same
+   for their own Träger where `TENANT_ADMINS` is on (off by default).
 
 | Who | Where (slot) | What |
 |---|---|---|
@@ -18,7 +19,7 @@ Two uses, agreed with delphi on 2026-12-08:
 | Counsellor | own page (`consultant.navigation`) | Evaluations addressed to counsellors |
 | Counsellor | case view (`consultant.session`), client profile (`consultant.asker-profile`) | Release a questionnaire or withdraw an unfinished release, follow its state, read submitted answers; preview without saving |
 | Global admin | ORISO-Admin (`admin.navigation`, `admin.page` on older hosts), app `editor` | Editor for questionnaires and evaluations (pages, question types, conditions, audience, period), publish and close, results per question, CSV export |
-| Träger admin | ORISO-Admin (`admin.navigation`, `admin.page`), app `tenant-editor` | The same for evaluations of their own Träger; questionnaires for counselling stay with the global admins |
+| Träger admin, only with `TENANT_ADMINS=true` | ORISO-Admin (`admin.navigation`, `admin.page`), app `tenant-editor` | The same for evaluations of their own Träger; questionnaires for counselling stay with the global admins |
 
 ## The questionnaire model (`src/survey.mjs`, shared with the UI)
 
@@ -74,6 +75,8 @@ Two uses, agreed with delphi on 2026-12-08:
   tenant (`tenantId` 0, `GLOBAL_TENANT_ID`) counts, and the add-on must have a mode other than
   `OFF` for tenant 0 (e.g. `ON_HIDDEN`).
 - **Träger admin** = `adminLevel: "tenant"` (`tenant-admin`, `single-tenant-admin` of a Träger).
+  Off by default: without `TENANT_ADMINS=true` they do not see the editor and the API answers 403.
+  Evaluations a Träger already built stay and are managed by the global admins.
   The app `tenant-editor` (`"admin": "tenant"`) is listed for them where the add-on is on for the
   Träger. They build evaluations only; an evaluation they build belongs to their Träger
   (`owner_tenant_id`) and reaches only that Träger, whatever the audience says, also after a
@@ -220,8 +223,8 @@ Two uses, agreed with delphi on 2026-12-08:
   days ago so far), a random sample of a fixed size, and several points in time per person.
 - **E-mail with delphi's own text and link**: for add-on notifications UserService sends only a
   neutral text with the login link, never the add-on's text.
-- **Agency admins** (tender: permission per admin level): global and Träger admins are done;
-  agency admins would need evaluations limited to their agencies.
+- **Permission per admin level** (tender): only global admins for now, Träger admins with
+  `TENANT_ADMINS=true` for the whole platform. Agency admins get no access (decided 2026-12-22).
 - *Einstiegsbefragung*, decided on 2026-12-17 and to confirm with delphi: missing code 9999 for
   `dauer_angeho01`–`14`; `ktbegpg01`–`15` list only the games chosen before, numbered by game;
   `suizid` is only stored for now; the privacy link is the platform's; grams of pure alcohol per
@@ -244,6 +247,7 @@ npm run preview   # http://localhost:5180: real backend on befragungen with exam
 | `ADDONSERVICE_URL` | `http://addonservice:8090` | JWKS and host API |
 | `DATABASE_URL` | (required) | `mariadb://user:password@host:3306/befragungen` |
 | `GLOBAL_TENANT_ID` | `0` | Tenant whose `tenant-admin`s are global admins |
+| `TENANT_ADMINS` | `false` | `true`: Träger admins build and evaluate evaluations of their own Träger |
 | `SERVICE_TOKEN_FILE` | `/var/run/secrets/oriso/addonservice/token` | Projected service account token (audience `oriso-addonservice`, service account `befragungen`) for the add-on's own token, to notify users on its own schedule |
 | `ADDON_SERVICE_SECRET` | | Instead of the file outside the cluster: the secret configured in the AddonService (`ADDONS_SERVICEACCESS_STATICSECRETS_BEFRAGUNGEN`) |
 | `PORT` | `8080` | |

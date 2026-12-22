@@ -71,6 +71,8 @@ let server;
 let hostServer;
 let base;
 let pool;
+let appStore;
+let appVerify;
 
 const subOf = (authorization) =>
 	JSON.parse(Buffer.from(authorization.slice(7).split('.')[1], 'base64url').toString('utf8')).sub;
@@ -160,6 +162,8 @@ before(async () => {
 	});
 	pool = await openTestPool();
 	const store = createStore(pool);
+	appStore = store;
+	appVerify = verify;
 	server = createApp({
 		store,
 		platform: createPlatform({
@@ -178,7 +182,8 @@ before(async () => {
 		verify,
 		host: createHost({ url: hostUrl, fetchImpl, timeoutMs: 500 }),
 		tools: createTools({ url: `http://127.0.0.1:${hostServer.address().port}`, fetchImpl, timeoutMs: 500 }),
-		now: () => clock
+		now: () => clock,
+		tenantAdmins: true
 	});
 	await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 	base = `http://127.0.0.1:${server.address().port}`;
@@ -269,6 +274,23 @@ describe('administration', () => {
 		assert.deepEqual([apps.editor, apps['tenant-editor']], [{ visible: false }, { visible: true }]);
 		const platformApps = (await call('/visibility', { auth: platformAdmin })).body.apps;
 		assert.deepEqual([platformApps.editor, platformApps['tenant-editor']], [{ visible: true }, { visible: false }]);
+	});
+
+	it('lets only global admins in unless Träger admins are switched on', async () => {
+		const closed = createApp({ store: appStore, verify: appVerify, now: () => clock });
+		await new Promise((resolve) => closed.listen(0, '127.0.0.1', resolve));
+		try {
+			const get = async (path, auth) => {
+				const res = await fetch(`http://127.0.0.1:${closed.address().port}${path}`, { headers: { authorization: `Bearer ${auth}` } });
+				return { status: res.status, body: await res.json() };
+			};
+			assert.equal((await get('/api/admin/questionnaires', levelTenantAdmin)).status, 403);
+			assert.deepEqual((await get('/visibility', levelTenantAdmin)).body.apps['tenant-editor'], { visible: false });
+			assert.equal((await get('/api/admin/questionnaires', platformAdmin)).status, 200);
+			assert.deepEqual((await get('/visibility', platformAdmin)).body.apps.editor, { visible: true });
+		} finally {
+			await new Promise((resolve) => closed.close(resolve));
+		}
 	});
 
 	it('saves incomplete drafts but publishes only complete questionnaires', async () => {

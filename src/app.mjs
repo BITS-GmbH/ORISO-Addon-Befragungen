@@ -135,7 +135,8 @@ export const createApp = ({
 	platform = null,
 	uiFiles = UI_FILES,
 	now = () => Date.now(),
-	globalTenantId = 0
+	globalTenantId = 0,
+	tenantAdmins = false
 }) => {
 	const participants = createParticipants({ host, now });
 	const nowIso = () => new Date(now()).toISOString();
@@ -149,8 +150,12 @@ export const createApp = ({
 			? claims.adminLevel === 'platform'
 			: hasRole(claims, 'tenant-admin') && Number(claims.tenantId) === globalTenantId;
 
-	/** Träger admins (`tenant-admin`, `single-tenant-admin`): evaluations of their own Träger only. */
-	const isTenantAdmin = (claims) => claims.adminLevel === 'tenant' && Number.isFinite(Number(claims.tenantId));
+	/**
+	 * Träger admins (`tenant-admin`, `single-tenant-admin`): evaluations of their own Träger only,
+	 * and only where `tenantAdmins` lets them in; otherwise the global admins alone manage surveys.
+	 */
+	const isTenantAdmin = (claims) =>
+		tenantAdmins && claims.adminLevel === 'tenant' && Number.isFinite(Number(claims.tenantId));
 
 	/** Whose questionnaires an admin works on: all (global admins) or one Träger's evaluations. */
 	const adminScope = (claims) =>
@@ -954,7 +959,7 @@ export const createApp = ({
 				const scope = adminScope(claims);
 				return scope
 					? await admin(req, res, claims, scope, path, url.searchParams)
-					: json(res, 403, { error: 'only global and Träger admins' });
+					: json(res, 403, { error: tenantAdmins ? 'only global and Träger admins' : 'only global admins' });
 			}
 			if (path.startsWith('/api/case') && hasRole(claims, 'consultant')) {
 				return await counsellor(req, res, claims, tenantId, path);
