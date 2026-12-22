@@ -851,6 +851,23 @@ function DefinitionEditor({ definition, onChange, kind }) {
 			h(ClosingsEditor, { definition, set }),
 			kind === 'instrument' ? h(ShareSetting, { definition, onChange: (shareIf) => set({ shareIf }) }) : null,
 			kind === 'instrument' ? h(InvitationSettings, { value: definition.invitation ?? {}, onChange: (invitation) => set({ invitation }) }) : null,
+			kind === 'instrument'
+				? h(
+						Field,
+						{
+							label: 'Automatisch erinnern nach … Tagen (optional)',
+							hint: 'Wer den Fragebogen bis dahin nicht abgeschickt hat, wird einmal erinnert, tagsüber zwischen 8 und 20 Uhr. Leer: keine automatische Erinnerung, die Beratung kann von Hand erinnern.'
+						},
+						h('input', {
+							className: 'bf-input',
+							type: 'number',
+							min: 1,
+							max: 60,
+							value: definition.remindAfterDays ?? '',
+							onChange: (e) => set({ remindAfterDays: e.target.value === '' ? undefined : Number(e.target.value) })
+						})
+					)
+				: null,
 			h(ExportSettings, { value: definition.export ?? {}, onChange: (value) => set({ export: value }) })
 		),
 		definition.pages.map((page, pageIndex) => {

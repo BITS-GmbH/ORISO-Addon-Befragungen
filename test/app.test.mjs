@@ -839,6 +839,20 @@ describe('invitation e-mail', () => {
 		await call(`/api/admin/questionnaires/${instrument.id}/status`, { auth: globalAdmin, method: 'POST', body: { status: 'closed' } });
 	});
 
+	it('shows the counsellor when the add-on reminds by itself, and keeps how the client is addressed', async () => {
+		const instrument = await createPublished('instrument', {}, { ...sample(), invitation, remindAfterDays: 5 });
+		const auth = token({ sub: 'consultant-1', roles: ['consultant'], askerId: 'asker-auto', sessionId: 9, agencyId: 3, informal: true });
+		const released = await call('/api/case/assignments', { auth, method: 'POST', body: { questionnaireId: instrument.id } });
+		assert.equal(released.status, 201);
+		assert.equal(released.body.assignments[0].autoReminderAt, new Date(clock + 5 * 24 * 60 * 60 * 1000).toISOString());
+		const store = createStore(pool);
+		assert.equal((await store.assignment(released.body.id)).informal, true);
+		await store.markReminded(released.body.id);
+		assert.equal((await call('/api/case', { auth })).body.assignments[0].autoReminderAt, null);
+		await call(`/api/admin/questionnaires/${instrument.id}/status`, { auth: globalAdmin, method: 'POST', body: { status: 'closed' } });
+		takeHostCalls();
+	});
+
 	it('is dropped when the host refuses it, and the notification still goes out', async () => {
 		const instrument = await createPublished('instrument', {}, { ...sample(), invitation });
 		refuseEmail = true;

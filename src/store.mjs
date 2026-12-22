@@ -62,6 +62,7 @@ const toAssignment = (row) =>
 		clientProfile: parse(row.client_profile, null),
 		releaseAnswers: parse(row.release_answers, {}),
 		remindedAt: iso(row.reminded_at),
+		informal: row.informal === null || row.informal === undefined ? null : Boolean(row.informal),
 		...(row.response_status !== undefined
 			? {
 					response: row.response_id
@@ -308,6 +309,7 @@ export const createStore = (pool) => {
 			agencyId = null,
 			clientProfile = null,
 			releaseAnswers = {},
+			informal = null,
 			by,
 			at: when = new Date().toISOString()
 		}) {
@@ -324,7 +326,7 @@ export const createStore = (pool) => {
 				}
 				const id = newId();
 				await db.query(
-					'INSERT INTO assignments (id, questionnaire_id, tenant_id, asker_id, session_id, agency_id, client_profile, release_answers, released_by, released_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+					'INSERT INTO assignments (id, questionnaire_id, tenant_id, asker_id, session_id, agency_id, client_profile, release_answers, informal, released_by, released_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
 					[
 						id,
 						questionnaireId,
@@ -334,6 +336,7 @@ export const createStore = (pool) => {
 						agencyId,
 						clientProfile ? JSON.stringify(clientProfile) : null,
 						JSON.stringify(releaseAnswers ?? {}),
+						informal,
 						by,
 						at(when)
 					]
@@ -361,6 +364,17 @@ export const createStore = (pool) => {
 		},
 		async markOpened(id, when = new Date().toISOString()) {
 			await pool.query('UPDATE assignments SET opened_at = ? WHERE id = ? AND opened_at IS NULL', [at(when), id]);
+		},
+		/** Releases of a questionnaire from this time span that are open, not sent and not reminded. */
+		async unansweredReleases(questionnaireId, { from, until }) {
+			const rows = await all(
+				`SELECT a.* FROM assignments a LEFT JOIN responses s ON s.assignment_id = a.id
+				WHERE a.questionnaire_id = ? AND a.released_at > ? AND a.released_at <= ?
+					AND a.revoked_at IS NULL AND a.reminded_at IS NULL AND (s.status IS NULL OR s.status <> 'submitted')
+				ORDER BY a.released_at, a.id`,
+				[questionnaireId, at(from), at(until)]
+			);
+			return rows.map(toAssignment);
 		},
 		/** Marks the one reminder of a release as sent; false when it was sent already. */
 		async markReminded(id, when = new Date().toISOString()) {

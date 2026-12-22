@@ -253,6 +253,8 @@ export const nachbefragung = {
 				'Viele Grüße\nIhr DigiSucht-Team'
 			].join('\n\n')
 		},
+		// Introduction: the same e-mail once more after 7 days without an answer, then no more.
+		remindAfterDays: 7,
 		// The counsellor reads the answers only with the client's consent (einwilligung_datenweitergabe = ja).
 		shareIf: { question: 'einwilligung_datenweitergabe', anyOf: ['einwilligung_datenweitergabe_2'] },
 		export: { fileName: 'digisucht_nachbefragung_t1', timepoint: 't1', delimiter: ',', missing: { choice: '9', multi: '9', number: '99', text: '' } },

@@ -39,6 +39,13 @@ const SERVICE_ROLE = 'addon-service';
 export const REMINDER_AFTER_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** When the add-on itself reminds the client of a release; null if it does not or no longer. */
+const autoReminderAt = (questionnaire, assignment) => {
+	const days = questionnaire.definition?.remindAfterDays;
+	const open = questionnaire.status === 'active' && assignment.response?.status !== 'submitted' && !assignment.revokedAt && !assignment.remindedAt;
+	return days && open ? new Date(Date.parse(assignment.releasedAt) + days * DAY_MS).toISOString() : null;
+};
+
 /** Pages for the counsellor need a release; an evaluation has none. */
 const kindProblems = (kind, definition) =>
 	kind === 'evaluation' && hasCounsellorPart(definition) ? ['Eine Evaluation kann keine Seiten für die Beratung haben.'] : [];
@@ -513,7 +520,9 @@ export const createApp = ({
 					remindableFrom:
 						assignment.response?.status === 'submitted' || assignment.revokedAt || assignment.remindedAt
 							? null
-							: new Date(Date.parse(assignment.releasedAt) + REMINDER_AFTER_DAYS * DAY_MS).toISOString()
+							: new Date(Date.parse(assignment.releasedAt) + REMINDER_AFTER_DAYS * DAY_MS).toISOString(),
+					// When the add-on sends that reminder itself (`remindAfterDays`, see schedule.mjs).
+					autoReminderAt: autoReminderAt(questionnaire, assignment)
 				});
 			}
 		}
@@ -590,6 +599,7 @@ export const createApp = ({
 				agencyId: claims.agencyId ?? null,
 				clientProfile: host && claims.sessionId ? profileOf(await host.clientProfile(claims)) : null,
 				releaseAnswers,
+				informal: isInformal(claims),
 				by: claims.sub,
 				at: nowIso()
 			});

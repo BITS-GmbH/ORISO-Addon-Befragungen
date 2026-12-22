@@ -7,6 +7,7 @@ import { createHost } from './host.mjs';
 import { createTools } from './tools.mjs';
 import { NAME } from './manifest.mjs';
 import { seedPresets } from './presets/index.mjs';
+import { createSchedule } from './schedule.mjs';
 import { createStore } from './store.mjs';
 
 const ADDONSERVICE = process.env.ADDONSERVICE_URL ?? 'http://addonservice:8090';
@@ -40,14 +41,16 @@ const verify = createVerifier({
 	audience: NAME
 });
 
+const host = createHost({
+	url: `${ADDONSERVICE}/addons/host`,
+	serviceTokenUrl: `${ADDONSERVICE}/addons/service-token`,
+	credential: serviceCredential
+});
+
 const server = createApp({
 	store,
 	verify,
-	host: createHost({
-		url: `${ADDONSERVICE}/addons/host`,
-		serviceTokenUrl: `${ADDONSERVICE}/addons/service-token`,
-		credential: serviceCredential
-	}),
+	host,
 	// Optional: the Beratungstools add-on in the cluster, to prefill the tools a client was given.
 	tools: process.env.BERATUNGSTOOLS_URL ? createTools({ url: process.env.BERATUNGSTOOLS_URL }) : null,
 	globalTenantId: Number(process.env.GLOBAL_TENANT_ID ?? 0)
@@ -55,8 +58,12 @@ const server = createApp({
 
 server.listen(port, () => console.log(`${NAME} on :${port}, AddonService ${ADDONSERVICE}`));
 
+const schedule = createSchedule({ store, host });
+schedule.start();
+
 const stop = () =>
 	server.close(async () => {
+		await schedule.stop();
 		await store.close();
 		process.exit(0);
 	});

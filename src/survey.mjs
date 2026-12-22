@@ -36,7 +36,8 @@ export const LIMITS = {
 	code: 20,
 	fileName: 100,
 	mailSubject: 120,
-	mailText: 2000
+	mailText: 2000,
+	remindDays: 60
 };
 
 /**
@@ -651,6 +652,12 @@ export const cleanDefinition = (input, newId) => {
 	if (/\{\{|\}\}/.test(invitation.subject) || /\{\{|\}\}/.test(invitation.text.replaceAll(USERNAME_PLACEHOLDER, ''))) {
 		problems.push(`Einladungs-E-Mail: Als Platzhalter gibt es nur ${USERNAME_PLACEHOLDER}, und nur im Text.`);
 	}
+	// Questionnaires for counselling: the add-on reminds the client once after this many days.
+	const remindIn = input?.remindAfterDays;
+	const remindAfterDays = remindIn === undefined || remindIn === null || remindIn === '' ? null : Number(remindIn);
+	if (remindAfterDays !== null && !(Number.isInteger(remindAfterDays) && remindAfterDays >= 1 && remindAfterDays <= LIMITS.remindDays)) {
+		problems.push(`Automatische Erinnerung: eine ganze Zahl von 1 bis ${LIMITS.remindDays} Tagen.`);
+	}
 	return {
 		definition: {
 			title: str(input?.title, LIMITS.title),
@@ -664,6 +671,7 @@ export const cleanDefinition = (input, newId) => {
 			...(shareIf ? { shareIf } : {}),
 			...(closings.length > 0 && closings.every(Boolean) ? { closings } : {}),
 			...(invitation.subject && invitation.text ? { invitation } : {}),
+			...(remindAfterDays ? { remindAfterDays } : {}),
 			export: {
 				fileName: /^[A-Za-z0-9_.-]*$/.test(fileName) ? fileName : '',
 				// The measurement point of the study (e.g. t0, t1), a column of every row.

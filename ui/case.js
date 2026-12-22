@@ -220,6 +220,9 @@ export function CaseView(props) {
 									{ className: 'bf-small bf-muted' },
 									`Freigegeben am ${formatDate(assignment.releasedAt)}`,
 									assignment.remindedAt ? ` · erinnert am ${formatDate(assignment.remindedAt)}` : '',
+									assignment.autoReminderAt && Date.parse(assignment.autoReminderAt) > Date.now()
+										? ` · automatische Erinnerung am ${formatDate(assignment.autoReminderAt)}`
+										: '',
 									assignment.submittedAt ? ` · ausgefüllt am ${formatDate(assignment.submittedAt)}` : ''
 								)
 							),

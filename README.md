@@ -96,7 +96,11 @@ Two uses, agreed with delphi on 2026-12-08:
   stays, an unfinished release can be withdrawn. The same questionnaire can be released again
   later (e.g. to repeat it). If the client has not sent it 7 days after the release, the
   counsellor can remind them once (button "Erinnern": important notification with the same
-  button as the release, audit). The release form shows what the registration says the
+  button as the release, audit). With `remindAfterDays` in the questionnaire (editor: "Automatisch
+  erinnern"; the *Nachbefragung* has 7) the add-on sends that one reminder itself
+  (`src/schedule.mjs`): checked once an hour, sent between 8:00 and 20:00 German time with the
+  add-on's own token, tried again for 7 days when it could not be delivered; releases older than
+  that are left alone. The release form shows what the registration says the
   counselling is for as a hint.
 - Evaluations are not pushed: the add-on decides on each `/visibility` call whether a running
   evaluation matches the person, and the menu entry appears with a "new" badge. Agency filters ask
@@ -203,8 +207,6 @@ Two uses, agreed with delphi on 2026-12-08:
   chat), last login, e-mail given, date of registration, Bundesland of the agency, and nearly all
   criteria for counsellors; also events as triggers (e.g. 28 days after the first request), several
   points in time per person and a preview of how many people an audience has.
-- **Automatic reminders** for unfinished questionnaires: same limitation, needs a host-side
-  trigger (scheduled notification). Until then the counsellor sends the one reminder by hand.
 - **E-mail with delphi's own text and link**: for add-on notifications UserService sends only a
   neutral text with the login link, never the add-on's text.
 - **Agency admins** (tender: permission per admin level): global and Träger admins are done;
@@ -213,8 +215,8 @@ Two uses, agreed with delphi on 2026-12-08:
   `dauer_angeho01`–`14`; `ktbegpg01`–`15` list only the games chosen before, numbered by game;
   `suizid` is only stored for now; the privacy link is the platform's; grams of pure alcohol per
   day as `alktag1gramm` … `alktag7gramm` (0.8 g/ml).
-- *Nachbefragung*: invitation by e-mail, the second mail after 7 days and the invitation to t2 after 6
-  months need the core.
+- *Nachbefragung*: the invitation to t2 after 6 months waits for delphi's t2 questionnaire, which
+  their document only announces. The consent (`einwilligung_nachbefragung`) and the date are stored.
 
 ## Development
 
