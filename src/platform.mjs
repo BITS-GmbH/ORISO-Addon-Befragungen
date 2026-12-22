@@ -139,6 +139,8 @@ export const createPlatform = ({
 				return core({ [field]: values });
 			case 'registeredDays':
 				return core(daysAgo(now(), criterion, 'registered'));
+			case 'lastUsedDays':
+				return core(daysAgo(now(), criterion, 'lastUsed'));
 			case 'enquiryDays':
 				return core(daysAgo(now(), criterion, 'enquiry'));
 			case 'emailGiven':

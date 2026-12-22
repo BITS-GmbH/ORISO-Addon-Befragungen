@@ -60,6 +60,11 @@ export const CRITERIA = {
 		hint: 'Wie lange das Konto schon besteht, in ganzen Tagen. Beispiel: von 28 bis 35 trifft alle, deren Konto vor 28 bis 35 Tagen angelegt wurde.',
 		kind: 'range', source: 'platform', roles: BOTH, group: 'Registrierung'
 	},
+	lastUsedDays: {
+		label: 'Plattform zuletzt genutzt vor … Tagen',
+		hint: 'Letzter Login oder letzte bewusste Nutzung (Klick oder Eingabe), in ganzen Tagen. Beispiel: von 28 trifft alle, die seit mindestens 28 Tagen nicht da waren. Weil eine Evaluation erst beim Öffnen der Plattform erscheint, erreicht sie solche Personen bisher nicht; die berechnete Anzahl stimmt trotzdem. Ältere Konten tragen bis zur nächsten Nutzung das Datum, an dem die Erfassung begann.',
+		kind: 'range', source: 'platform', roles: BOTH, group: 'Nutzung'
+	},
 	emailGiven: {
 		label: 'E-Mail-Adresse hinterlegt',
 		hint: 'Im Konto ist eine E-Mail-Adresse hinterlegt. Ob die Person E-Mail-Benachrichtigungen eingeschaltet hat, wird nicht geprüft.',

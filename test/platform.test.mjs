@@ -83,6 +83,16 @@ describe('counting an audience', () => {
 		assert.equal(asked.length, 2);
 	});
 
+	it('asks for both roles when they last used the platform', async () => {
+		const { count } = setup({
+			'core asker': ['a1', 'a2'],
+			'core asker lastUsedUntil=2026-11-10T10:00:00.001Z': ['a2'],
+			'core consultant': ['k1'],
+			'core consultant lastUsedUntil=2026-11-10T10:00:00.001Z': ['k1']
+		});
+		assert.deepEqual((await count(only(['asker', 'consultant'], { field: 'lastUsedDays', min: 28 }))).byRole, { asker: 1, consultant: 1 });
+	});
+
 	it('takes a case nobody documented as open once the enquiry is accepted', async () => {
 		const { count } = setup({
 			'core asker': ['new', 'running', 'ended', 'resumed', 'mixed'],

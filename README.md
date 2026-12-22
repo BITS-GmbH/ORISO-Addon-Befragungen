@@ -187,7 +187,7 @@ Two uses, agreed with delphi on 2026-12-08:
   (`GET /internal/me/tools` with the client's own token). Unknown data never matches, also not
   when excluded, and neither does a criterion of the other role.
 - **Criteria from the platform** (`src/platform.mjs`, `source: 'platform'`): date of registration,
-  e-mail given, first enquiry and its date, accepted, status of the case, appointments, group chat,
+  last use of the platform, e-mail given, first enquiry and its date, accepted, status of the case, appointments, group chat,
   first and last use of a tool, topics, target group and postcode of the agency, and for counsellors
   their active and closed cases and whether they release tools or questionnaires or document. With its own token the
   add-on asks for the user ids a criterion holds for: the core (`GET /addons/host/audience`),
@@ -215,7 +215,7 @@ Two uses, agreed with delphi on 2026-12-08:
   notifies the token's user, a session's client or its counsellors. Needs a host API extension.
   The same for the other ways to show one (chat system message, banner, notice after login).
 - **Criteria still missing**: numbers of messages and video sessions and channels used (the core
-  collects them for anonymous statistics only), last activity and last login (no reliable data),
+  collects them for anonymous statistics only) and so the date of the last message,
   Bundesland of the agency (the AgencyService has none; its postcode is there). Absolute dates (only
   days ago so far), a random sample of a fixed size, and several points in time per person.
 - **E-mail with delphi's own text and link**: for add-on notifications UserService sends only a
