@@ -72,17 +72,17 @@ export const CRITERIA = {
 	},
 	enquirySent: {
 		label: 'Erstanfrage gestellt',
-		hint: 'Die Person hat mindestens eine Erstanfrage abgeschickt, egal ob sie schon angenommen wurde. Mit „nicht wer“: registriert, aber noch nichts angefragt.',
+		hint: 'Die Person hat mindestens eine Erstanfrage abgeschickt, egal ob sie schon angenommen wurde. Wer über einen direkten Link oder eine Einladung gleich bei Beratenden gelandet ist, hat keine Erstanfrage und passt hier nicht.',
 		kind: 'flag', source: 'platform', roles: ASKER, group: 'Beratungsverlauf'
 	},
 	enquiryDays: {
 		label: 'Erstanfrage vor … Tagen',
-		hint: 'Wann die Erstanfrage abgeschickt wurde, in ganzen Tagen. Beispiel: von 28 bis 35 trifft alle, die vor 28 bis 35 Tagen angefragt haben. Bei mehreren Anfragen reicht eine passende.',
+		hint: 'Wann die Erstanfrage abgeschickt wurde, in ganzen Tagen. Beispiel: von 28 bis 35 trifft alle, die vor 28 bis 35 Tagen angefragt haben. Bei mehreren Anfragen reicht eine passende. Beratungen, die über einen direkten Link oder eine Einladung begonnen haben, haben keine Erstanfrage und passen nicht.',
 		kind: 'range', source: 'platform', roles: ASKER, group: 'Beratungsverlauf'
 	},
 	accepted: {
 		label: 'Erstanfrage angenommen',
-		hint: 'Beratende haben mindestens eine Anfrage der Person angenommen. Auch inzwischen beendete Beratungen zählen.',
+		hint: 'Beratende haben mindestens eine Anfrage der Person angenommen. Auch inzwischen beendete Beratungen zählen, ebenso Beratungen, die über einen direkten Link oder eine Einladung gleich bei Beratenden begonnen haben.',
 		kind: 'flag', source: 'platform', roles: ASKER, group: 'Beratungsverlauf'
 	},
 	caseStatus: {
