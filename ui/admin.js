@@ -61,6 +61,18 @@ const parseList = (text) =>
 		.map((part) => part.trim())
 		.filter(Boolean);
 
+/** Names may hold spaces, so only commas, semicolons and line breaks separate them. */
+const parseNames = (text) =>
+	text
+		.split(/[,;\n]+/)
+		.map((part) => part.trim())
+		.filter(Boolean);
+
+const CRITERIA_GROUPS = [...new Set(Object.values(CRITERIA).map((entry) => entry.group))];
+
+/** Says so where a criterion applies to one role only. */
+const criterionLabel = ({ label, roles }) => (roles.length > 1 ? label : `${label} – nur ${roles[0] === 'asker' ? 'Ratsuchende' : 'Beratende'}`);
+
 const download = async (api, path, fallbackName) => {
 	const response = await api(path);
 	if (!response.ok) {
@@ -950,11 +962,19 @@ function CriterionRow({ criterion, onChange, onRemove }) {
 			h(
 				'select',
 				{ className: 'bf-select bf-grow', value: criterion.field, 'aria-label': 'Kriterium', onChange: (e) => onChange({ field: e.target.value, ...(criterion.not ? { not: true } : {}) }) },
-				Object.entries(CRITERIA).map(([key, entry]) => h('option', { key, value: key }, entry.label))
+				CRITERIA_GROUPS.map((group) =>
+					h(
+						'optgroup',
+						{ key: group, label: group },
+						Object.entries(CRITERIA)
+							.filter(([, entry]) => entry.group === group)
+							.map(([key, entry]) => h('option', { key, value: key }, criterionLabel(entry)))
+					)
+				)
 			),
 			h(IconButton, { iconName: 'close', label: 'Kriterium entfernen', onClick: onRemove })
 		),
-		field.kind === 'range'
+		field.kind === 'range' || field.span
 			? h('div', { className: 'bf-row' }, h('span', { className: 'bf-small' }, 'von'), bound('min', 'von'), h('span', { className: 'bf-small' }, 'bis'), bound('max', 'bis'))
 			: null,
 		field.kind === 'values' && field.values
@@ -975,11 +995,11 @@ function CriterionRow({ criterion, onChange, onRemove }) {
 			? h('input', {
 					className: 'bf-input',
 					value: text,
-					placeholder: 'Themen wie in ORISO, mit Komma getrennt, z. B. Alkohol, Glücksspiele',
+					placeholder: field.placeholder,
 					'aria-label': 'Werte',
 					onChange: (e) => {
 						setText(e.target.value);
-						onChange({ ...criterion, values: parseList(e.target.value) });
+						onChange({ ...criterion, values: parseNames(e.target.value) });
 					}
 				})
 			: null,
@@ -1033,7 +1053,39 @@ function CriteriaGroup({ group, onChange, onRemove, depth = 1 }) {
 	);
 }
 
-function AudienceEditor({ value, onChange, ownTenant }) {
+/** Asks how many people the audience has as it stands in the editor. */
+function AudienceCount({ api, id, audience }) {
+	const [state, setState] = useState({});
+	const current = JSON.stringify(audience);
+	const count = async () => {
+		setState({ busy: true });
+		try {
+			setState({ for: current, result: await requestJson(api, '/admin/audience/count', 'POST', { id, audience }) });
+		} catch (error) {
+			setState({ for: current, problems: error.body?.problems ?? [error.message] });
+		}
+	};
+	const { result, problems } = state.for === current ? state : {};
+	return h(
+		'div',
+		{ className: 'bf-stack bf-stack--tight' },
+		h('div', null, h(Button, { kind: 'outlined', disabled: Boolean(state.busy), onClick: count }, state.busy ? 'Wird gezählt …' : 'Anzahl berechnen')),
+		problems ? h(Notice, { kind: 'warning' }, problems.join(' ')) : null,
+		result
+			? h(
+					Notice,
+					{ kind: 'info' },
+					`Passende Personen: ${result.matching}` +
+						(Object.keys(result.byRole).length > 1 ? ` (Ratsuchende ${result.byRole.asker}, Beratende ${result.byRole.consultant})` : '') +
+						`. Davon noch einzuladen: ${result.reachable}` +
+						(result.invited > 0 ? `, schon eingeladen insgesamt: ${result.invited}` : '') +
+						'.'
+				)
+			: null
+	);
+}
+
+function AudienceEditor({ api, id, value, onChange, ownTenant }) {
 	const [tenantText, setTenantText] = useState(listInput(value.audience.tenantIds));
 	const [agencyText, setAgencyText] = useState(listInput(value.audience.agencyIds));
 	const [postcodeText, setPostcodeText] = useState(listInput(value.audience.postcodes));
@@ -1072,7 +1124,7 @@ function AudienceEditor({ value, onChange, ownTenant }) {
 		h(
 			'p',
 			{ className: 'bf-small bf-muted' },
-			'Registrierung und Tools gibt es nur für Ratsuchende; wo eine Angabe fehlt, trifft das Kriterium nicht zu, auch nicht mit „nicht wer“. Tools kommen aus dem Add-on Beratungstools.'
+			'Kriterien für nur eine Rolle treffen auf die andere nie zu, auch nicht mit „nicht wer“. Der Beratungsstatus kommt aus dem Add-on Dokumentation, Tools kommen aus dem Add-on Beratungstools. Ein Bundesland speichert ORISO zur Beratungsstelle nicht, dafür gibt es ihre Postleitzahl.'
 		),
 		h(CriteriaGroup, { group: audience.criteria ?? { items: [] }, onChange: (criteria) => setAudience({ criteria: criteria.items.length ? criteria : undefined }) }),
 		h('div', { className: 'bf-overline' }, 'Einladung'),
@@ -1099,7 +1151,8 @@ function AudienceEditor({ value, onChange, ownTenant }) {
 			'p',
 			{ className: 'bf-small bf-muted' },
 			'Eingeladen ist, wem die Evaluation zum ersten Mal angezeigt wird; ab dann behält die Person sie, auch wenn sich ihre Daten ändern. Wer weitere Befragungen abgelehnt hat, wird nicht mehr eingeladen.'
-		)
+		),
+		h(AudienceCount, { api, id, audience })
 	);
 }
 
@@ -1215,7 +1268,7 @@ function Editor({ api, notify, id, kind: newKind, onClose, onSaved }) {
 		problems.length > 0
 			? h(Notice, { kind: meta.status === 'draft' ? 'warning' : 'error' }, meta.status === 'draft' ? 'Vor dem Veröffentlichen noch zu klären:' : 'Nicht gespeichert:', h('ul', null, problems.map((problem) => h('li', { key: problem }, problem))))
 			: null,
-		kind === 'evaluation' ? h(AudienceEditor, { key: meta.id ?? 'new', value: draft, onChange: setDraft, ownTenant: meta.ownerTenantId ?? null }) : null,
+		kind === 'evaluation' ? h(AudienceEditor, { key: meta.id ?? 'new', api, id: meta.id, value: draft, onChange: setDraft, ownTenant: meta.ownerTenantId ?? null }) : null,
 		h(DefinitionEditor, { definition: draft.definition, kind, onChange: (definition) => setDraft({ ...draft, definition }) }),
 		h(
 			'div',

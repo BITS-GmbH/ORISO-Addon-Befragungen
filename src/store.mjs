@@ -494,6 +494,39 @@ export const createStore = (pool) => {
 			);
 			return { invited: Number(row.invited), submitted: Number(row.submitted), declined: Number(row.declined), lastSubmittedAt: iso(row.last_submitted) };
 		},
+		/** The same for everybody who has any, by user id. */
+		async evaluationHistories() {
+			const [invited, answered] = await Promise.all([
+				all('SELECT user_id, COUNT(*) AS n FROM invitations GROUP BY user_id'),
+				all(
+					`SELECT user_id, SUM(status = 'submitted') AS submitted, SUM(status = 'declined') AS declined,
+						MAX(IF(status = 'submitted', submitted_at, NULL)) AS last_submitted
+					 FROM responses WHERE assignment_id IS NULL GROUP BY user_id`
+				)
+			]);
+			const histories = new Map();
+			const of = (userId) => {
+				if (!histories.has(userId)) {
+					histories.set(userId, { invited: 0, submitted: 0, declined: 0, lastSubmittedAt: null });
+				}
+				return histories.get(userId);
+			};
+			invited.forEach((row) => (of(row.user_id).invited = Number(row.n)));
+			answered.forEach((row) =>
+				Object.assign(of(row.user_id), { submitted: Number(row.submitted), declined: Number(row.declined), lastSubmittedAt: iso(row.last_submitted) })
+			);
+			return histories;
+		},
+		async invitedUsers(questionnaireId) {
+			return new Set((await all('SELECT user_id FROM invitations WHERE questionnaire_id = ?', [questionnaireId])).map((row) => row.user_id));
+		},
+		async optedOutUsers() {
+			return new Set((await all('SELECT user_id FROM opt_outs')).map((row) => row.user_id));
+		},
+		/** Counsellors of a Träger who released a questionnaire. */
+		async releasingCounsellors(tenantId) {
+			return (await all('SELECT DISTINCT released_by FROM assignments WHERE tenant_id = ?', [tenantId])).map((row) => row.released_by);
+		},
 		async isOptedOut(userId) {
 			return Boolean(await one('SELECT user_id FROM opt_outs WHERE user_id = ?', [userId]));
 		},

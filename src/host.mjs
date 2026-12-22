@@ -121,6 +121,8 @@ export const createHost = ({ url, serviceTokenUrl = null, credential = async () 
 			const { recipient, ...rest } = notification;
 			return notify({ token }, { ...rest, recipient: 'user', userId });
 		},
+		/** The add-on's own token for a Träger, or null; for the audience queries (src/platform.mjs). */
+		serviceToken: ownToken,
 		audit: async (claims, entry) => ok(await post('/audit', claims, entry))
 	};
 };

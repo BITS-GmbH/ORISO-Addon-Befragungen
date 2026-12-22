@@ -17,7 +17,8 @@ import {
 	summarize,
 	withReleaseAnswers
 } from './survey.mjs';
-import { cleanAudience, createParticipants, inSample, isRunning, matchesAudience, matchesCriteria, needsContext, roleOf, sourcesOf } from './audience.mjs';
+import { cleanAudience, createParticipants, criteriaOf, inSample, isRunning, matchesAudience, matchesCriteria, needsContext, roleOf, sourcesOf } from './audience.mjs';
+import { Unavailable } from './platform.mjs';
 import { ENCODINGS, encodeCsv, exportFileName, toCodedCsv, toCsv } from './export.mjs';
 import {
 	closedAudit,
@@ -38,6 +39,9 @@ const SERVICE_ROLE = 'addon-service';
 /** A client who has not filled in a release is reminded once, at the earliest after these days. */
 export const REMINDER_AFTER_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The preview of an audience asks the platform once per Träger and criterion. */
+const MAX_COUNTED_TENANTS = 20;
 
 /** When the add-on itself reminds the client of a release; null if it does not or no longer. */
 const autoReminderAt = (questionnaire, assignment) => {
@@ -128,6 +132,7 @@ export const createApp = ({
 	verify,
 	host = null,
 	tools = null,
+	platform = null,
 	uiFiles = UI_FILES,
 	now = () => Date.now(),
 	globalTenantId = 0
@@ -212,8 +217,14 @@ export const createApp = ({
 					continue;
 				}
 				const sources = sourcesOf(audience);
-				if (sources.size > 0 && !matchesCriteria(audience.criteria, await personFor(sources), now())) {
-					continue;
+				if (sources.size > 0) {
+					const answer =
+						platform && sources.has('platform')
+							? await platform.personAnswers(basic.tenantId, basic.role, userId, criteriaOf(audience))
+							: undefined;
+					if (!matchesCriteria(audience.criteria, { ...(await personFor(sources)), answer }, now())) {
+						continue;
+					}
 				}
 				invitedAt = await store.invite({ questionnaireId: questionnaire.id, userId, tenantId: basic.tenantId, limit: audience.limit, at: nowIso() });
 				if (!invitedAt) {
@@ -716,6 +727,36 @@ export const createApp = ({
 		]
 	});
 
+	/** How many people the audience in the editor has, saved or not; numbers only. */
+	const countAudience = async (res, scope, body) => {
+		const { audience, problems } = cleanAudience(body.audience);
+		const saved = body.id ? await store.questionnaire(String(body.id)) : null;
+		if (body.id && (!saved || !inScope(scope, saved))) {
+			return json(res, 404, { error: 'not found' });
+		}
+		const owner = scope.level === 'tenant' ? scope.tenantId : (saved?.ownerTenantId ?? null);
+		const tenantIds = owner === null ? audience.tenantIds : [owner];
+		if (tenantIds.length === 0) {
+			problems.push('Tragen Sie für die Vorschau mindestens einen Träger ein.');
+		} else if (tenantIds.length > MAX_COUNTED_TENANTS) {
+			problems.push(`Die Vorschau zählt höchstens ${MAX_COUNTED_TENANTS} Träger auf einmal.`);
+		}
+		if (problems.length > 0) {
+			return json(res, 422, { error: 'invalid', problems });
+		}
+		try {
+			if (!platform) {
+				throw new Unavailable('Zielgruppen-Abfrage');
+			}
+			return json(res, 200, await platform.count({ audience, criteria: criteriaOf(audience), tenantIds, questionnaireId: saved?.id }));
+		} catch (error) {
+			if (!(error instanceof Unavailable)) {
+				throw error;
+			}
+			return json(res, 503, { error: 'unavailable', problems: [`Die Anzahl ist gerade nicht verfügbar (${error.message}).`] });
+		}
+	};
+
 	const admin = async (req, res, claims, scope, path, query) => {
 		if (path === '/api/admin/questionnaires' && req.method === 'GET') {
 			return json(res, 200, {
@@ -755,6 +796,9 @@ export const createApp = ({
 				at: nowIso()
 			});
 			return json(res, 201, await detail(created));
+		}
+		if (path === '/api/admin/audience/count' && req.method === 'POST') {
+			return countAudience(res, scope, await readJson(req));
 		}
 		const match = /^\/api\/admin\/questionnaires\/([A-Za-z0-9]+)(\/status|\/results|\/export)?$/.exec(path);
 		if (!match) {

@@ -6,7 +6,7 @@ import { hasRole } from './auth.mjs';
 import { newestProfile, profileOf } from './profile.mjs';
 import { CRITERIA } from './criteria.mjs';
 
-export { CRITERIA, GENDERS, RELATIONS, TOOL_NAMES } from './criteria.mjs';
+export { CASE_STATUSES, CRITERIA, GENDERS, RELATIONS, TOOL_NAMES } from './criteria.mjs';
 
 export const ROLES = { asker: 'Ratsuchende', consultant: 'Beratende' };
 
@@ -52,7 +52,7 @@ const cleanGroup = (input, problems, depth = 1, counter = { n: 0 }) => {
 			break;
 		}
 		const criterion = { field: item.field, ...(item.not === true ? { not: true } : {}) };
-		if (field.kind === 'range' || field.days) {
+		if (field.kind === 'range' || field.days || field.span) {
 			const min = count(item.min);
 			const max = field.days ? null : count(item.max);
 			if (min !== null) criterion.min = min;
@@ -60,14 +60,14 @@ const cleanGroup = (input, problems, depth = 1, counter = { n: 0 }) => {
 			if (min !== null && max !== null && min > max) {
 				problems.push(`${field.label}: Der kleinste Wert ist größer als der größte.`);
 			}
-			if (field.kind === 'range' && min === null && max === null) {
+			if ((field.kind === 'range' || field.span) && min === null && max === null) {
 				problems.push(`${field.label}: Geben Sie mindestens einen Wert an.`);
 			}
 		}
 		if (field.kind === 'values') {
 			const allowed = field.values ? Object.keys(field.values) : null;
 			const values = [...new Set((Array.isArray(item.values) ? item.values : []).map((value) => String(value).trim().slice(0, 200)).filter(Boolean))]
-				.filter((value) => !allowed || allowed.includes(value))
+				.filter((value) => (allowed ? allowed.includes(value) : !field.pattern || new RegExp(field.pattern).test(value)))
 				.slice(0, LIMIT.values);
 			if (values.length === 0) {
 				problems.push(`${field.label}: Wählen Sie mindestens einen Wert.`);
@@ -103,21 +103,24 @@ export const cleanAudience = (input) => {
 	return { audience, problems };
 };
 
-/** The data sources the criteria of an audience need. */
-export const sourcesOf = (audience) => {
-	const found = new Set();
+/** All single criteria of an audience, whatever group they are in. */
+export const criteriaOf = (audience) => {
+	const found = [];
 	const walk = (group) => {
 		for (const item of group?.items ?? []) {
 			if (item.items) {
 				walk(item);
 			} else if (CRITERIA[item.field]) {
-				found.add(CRITERIA[item.field].source);
+				found.push(item);
 			}
 		}
 	};
 	walk(audience?.criteria);
 	return found;
 };
+
+/** The data sources the criteria of an audience need. */
+export const sourcesOf = (audience) => new Set(criteriaOf(audience).map((criterion) => CRITERIA[criterion.field].source));
 
 const DAY = 24 * 60 * 60 * 1000;
 const within = (value, { min, max }) => value !== null && value !== undefined && (min === undefined || value >= min) && (max === undefined || value <= max);
@@ -126,9 +129,13 @@ const normal = (text) => String(text ?? '').trim().toLocaleLowerCase('de');
 /**
  * Whether a criterion holds for what is known of a person: true, false, or null when the data is
  * not known (a counsellor's registration, an unreachable add-on). Unknown never matches, also not
- * when negated.
+ * when negated. `person.answer` answers for the audience queries; undefined leaves it to the data here.
  */
 const holds = (criterion, person, now) => {
+	const answered = person.answer?.(criterion);
+	if (answered !== undefined) {
+		return answered;
+	}
 	const registrations = person.registrations;
 	const { history, tools } = person;
 	switch (criterion.field) {

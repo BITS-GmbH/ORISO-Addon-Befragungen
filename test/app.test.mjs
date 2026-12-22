@@ -7,6 +7,7 @@ import { createVerifier } from '../src/auth.mjs';
 import { createHost } from '../src/host.mjs';
 import { createTools } from '../src/tools.mjs';
 import { inSample } from '../src/audience.mjs';
+import { createPlatform } from '../src/platform.mjs';
 import { createStore } from '../src/store.mjs';
 import { openTestPool } from './db.mjs';
 import { followUp, sample } from './fixtures.mjs';
@@ -60,6 +61,8 @@ let releasedTools = null;
 let toolsCalls = [];
 // What the Beratungstools add-on says about a client's own tools, by user (missing: it answers 404).
 let ownTools = {};
+// What the audience query of the core answers, by its criteria; anything else fails.
+let coreAudience = {};
 // An older host refuses notifications with action buttons.
 let refuseActions = false;
 // A host that finds the add-on's own e-mail unfit.
@@ -156,8 +159,22 @@ before(async () => {
 		fetchImpl
 	});
 	pool = await openTestPool();
+	const store = createStore(pool);
 	server = createApp({
-		store: createStore(pool),
+		store,
+		platform: createPlatform({
+			store,
+			serviceToken: async () => 'own',
+			urls: { core: 'http://core/audience' },
+			fetchImpl: async (url) => {
+				const params = new URL(url).searchParams;
+				params.delete('limit');
+				const userIds = coreAudience[params.toString()];
+				return new Response(JSON.stringify({ userIds, next: null }), { status: userIds ? 200 : 400 });
+			},
+			ttlMs: 0,
+			log: { warn() {} }
+		}),
 		verify,
 		host: createHost({ url: hostUrl, fetchImpl, timeoutMs: 500 }),
 		tools: createTools({ url: `http://127.0.0.1:${hostServer.address().port}`, fetchImpl, timeoutMs: 500 }),
@@ -743,6 +760,23 @@ describe('the audience of an evaluation in detail', () => {
 		assert.equal(await sees('history-2', again), false);
 		await close(first);
 		await close(again);
+	});
+
+	it('invites by what the audience query answers, and counts with it', async () => {
+		coreAudience = { 'role=asker': ['core-1', 'core-2', 'core-3'], 'role=asker&appointmentsMin=1': ['core-1', 'core-3'] };
+		const audience = { roles: ['asker'], tenantIds: [5], criteria: { items: [{ field: 'appointments', min: 1 }] } };
+		const evaluation = await createPublished('evaluation', { audience });
+		assert.equal(await sees('core-1', evaluation), true);
+		assert.equal(await sees('core-2', evaluation), false);
+
+		const count = (body, auth = globalAdmin) => call('/api/admin/audience/count', { auth, method: 'POST', body });
+		assert.deepEqual((await count({ audience, id: evaluation.id })).body, { matching: 2, byRole: { asker: 2 }, invited: 1, reachable: 1 });
+		assert.equal((await count({ audience: { roles: ['asker'] } })).status, 422);
+		assert.equal((await count({ audience: { ...audience, criteria: { items: [{ field: 'groupChat' }] } } })).status, 503);
+		assert.equal((await count({ audience, id: evaluation.id }, levelTenantAdmin)).status, 404);
+		assert.equal((await count({ audience }, askerToken('core-1', 5))).status, 403);
+		coreAudience = {};
+		await close(evaluation);
 	});
 
 	it('does not publish criteria without values', async () => {

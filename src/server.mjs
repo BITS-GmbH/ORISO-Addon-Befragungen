@@ -7,6 +7,7 @@ import { createHost } from './host.mjs';
 import { createTools } from './tools.mjs';
 import { NAME } from './manifest.mjs';
 import { seedPresets } from './presets/index.mjs';
+import { createPlatform } from './platform.mjs';
 import { createSchedule } from './schedule.mjs';
 import { createStore } from './store.mjs';
 
@@ -53,6 +54,16 @@ const server = createApp({
 	host,
 	// Optional: the Beratungstools add-on in the cluster, to prefill the tools a client was given.
 	tools: process.env.BERATUNGSTOOLS_URL ? createTools({ url: process.env.BERATUNGSTOOLS_URL }) : null,
+	platform: createPlatform({
+		store,
+		serviceToken: host.serviceToken,
+		urls: {
+			core: `${ADDONSERVICE}/addons/host/audience`,
+			tools: process.env.BERATUNGSTOOLS_URL ? `${process.env.BERATUNGSTOOLS_URL}/internal/audience` : null,
+			// Optional: the Dokumentation add-on in the cluster, for the status of a case.
+			docs: process.env.DOKUMENTATION_URL ? `${process.env.DOKUMENTATION_URL}/internal/audience` : null
+		}
+	}),
 	globalTenantId: Number(process.env.GLOBAL_TENANT_ID ?? 0)
 });
 

@@ -185,7 +185,19 @@ Two uses, agreed with delphi on 2026-12-08:
   (number), days since the last participation, declined an evaluation (the add-on's own records);
   a tool released (for at least n days) or used, from the Beratungstools add-on
   (`GET /internal/me/tools` with the client's own token). Unknown data never matches, also not
-  when excluded.
+  when excluded, and neither does a criterion of the other role.
+- **Criteria from the platform** (`src/platform.mjs`, `source: 'platform'`): date of registration,
+  e-mail given, first enquiry and its date, accepted, status of the case, appointments, group chat,
+  first and last use of a tool, topics, target group and postcode of the agency, and for counsellors
+  their active and closed cases and whether they release tools or questionnaires or document. With its own token the
+  add-on asks for the user ids a criterion holds for: the core (`GET /addons/host/audience`),
+  Beratungstools (`BERATUNGSTOOLS_URL`) and Dokumentation (`DOKUMENTATION_URL`, both
+  `GET /internal/audience`, which need `befragungen` in their `TRUSTED_READERS`). Answers are used
+  for 15 minutes. A person who opens the add-on waits 1.5 seconds at most; what is not known by then
+  counts as unknown until their next visit.
+- **Preview** (`POST /api/admin/audience/count`): how many people the audience in the editor has, and
+  how many of them would still be invited. Numbers only, for at most 20 named Träger; if a source
+  does not answer there is no number instead of a wrong one.
 - **Sample** (`sample.percent`): a random share, stable per person (hash of evaluation and user id).
   **Limit**: at most this many invitations, the first who come by. **Validity** (`validDays`): days
   from the invitation; afterwards it is gone unless sent.
@@ -202,11 +214,10 @@ Two uses, agreed with delphi on 2026-12-08:
 - **Push for evaluations** (e-mail or push to everyone in the audience): the host API only
   notifies the token's user, a session's client or its counsellors. Needs a host API extension.
   The same for the other ways to show one (chat system message, banner, notice after login).
-- **Criteria from the core**: the course of the counselling (first request and its date, answer
-  received, contacts, status, last activity), channels used (messages, video, appointments, group
-  chat), last login, e-mail given, date of registration, Bundesland of the agency, and nearly all
-  criteria for counsellors; also events as triggers (e.g. 28 days after the first request), several
-  points in time per person and a preview of how many people an audience has.
+- **Criteria still missing**: numbers of messages and video sessions and channels used (the core
+  collects them for anonymous statistics only), last activity and last login (no reliable data),
+  Bundesland of the agency (the AgencyService has none; its postcode is there). Absolute dates (only
+  days ago so far), a random sample of a fixed size, and several points in time per person.
 - **E-mail with delphi's own text and link**: for add-on notifications UserService sends only a
   neutral text with the login link, never the add-on's text.
 - **Agency admins** (tender: permission per admin level): global and Träger admins are done;
