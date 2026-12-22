@@ -135,6 +135,36 @@ export function IconButton({ iconName, label, ...rest }) {
 	return h('button', { type: 'button', className: 'bf-icon-btn', 'aria-label': label, title: label, ...rest }, icon(iconName));
 }
 
+/** An info button whose explanation opens on hover, keyboard focus or tap, and closes on Escape. */
+export function InfoTip({ label, children }) {
+	const [open, setOpen] = useState(false);
+	const [id] = useState(newId);
+	return h(
+		'span',
+		{ className: 'bf-tip', onMouseEnter: () => setOpen(true), onMouseLeave: () => setOpen(false) },
+		h(
+			'button',
+			{
+				type: 'button',
+				className: 'bf-icon-btn',
+				'aria-label': label,
+				'aria-describedby': id,
+				onClick: () => setOpen(true),
+				onFocus: () => setOpen(true),
+				onBlur: () => setOpen(false),
+				onKeyDown: (e) => {
+					if (e.key === 'Escape' && open) {
+						e.stopPropagation();
+						setOpen(false);
+					}
+				}
+			},
+			icon('info')
+		),
+		h('span', { id, role: 'tooltip', className: 'bf-tip__text', hidden: !open }, children)
+	);
+}
+
 /** `title` is the message in short; `children` the longer text, if any. */
 export function Notice({ kind = 'info', title, children }) {
 	if (kit) {

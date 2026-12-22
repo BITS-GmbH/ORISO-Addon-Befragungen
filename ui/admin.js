@@ -8,6 +8,7 @@ import {
 	Button,
 	Fragment,
 	IconButton,
+	InfoTip,
 	Loading,
 	Notice,
 	cx,
@@ -968,10 +969,11 @@ function CriterionRow({ criterion, onChange, onRemove }) {
 						{ key: group, label: group },
 						Object.entries(CRITERIA)
 							.filter(([, entry]) => entry.group === group)
-							.map(([key, entry]) => h('option', { key, value: key }, criterionLabel(entry)))
+							.map(([key, entry]) => h('option', { key, value: key, title: entry.hint }, criterionLabel(entry)))
 					)
 				)
 			),
+			h(InfoTip, { label: `Erklärung: ${field.label}` }, field.hint, criterion.not ? ' Mit „nicht wer“ passen alle, auf die das nicht zutrifft.' : null),
 			h(IconButton, { iconName: 'close', label: 'Kriterium entfernen', onClick: onRemove })
 		),
 		field.kind === 'range' || field.span

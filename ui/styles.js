@@ -81,6 +81,13 @@ export const CSS = `
 }
 .bf-icon-btn:hover { background: var(--bf-surface-high); color: var(--bf-text); }
 .bf-icon-btn:disabled { opacity: .35; cursor: default; }
+.bf-tip { position: relative; display: inline-flex; }
+.bf-tip__text {
+	position: absolute; top: 100%; right: 0; z-index: 10; width: max-content; max-width: min(360px, 75cqw);
+	padding: 10px 12px; border-radius: 8px; background: var(--bf-text); color: var(--bf-surface);
+	font-size: 13px; line-height: 1.45; box-shadow: 0 4px 14px rgb(0 0 0 / .25);
+}
+.bf-tip__text[hidden] { display: none; }
 .bf-btn:focus-visible, .bf-icon-btn:focus-visible, .bf-tab:focus-visible, .bf-item:focus-visible,
 .bf input:focus-visible, .bf select:focus-visible, .bf textarea:focus-visible {
 	outline: 3px solid color-mix(in srgb, var(--bf-primary) 45%, transparent); outline-offset: 2px;

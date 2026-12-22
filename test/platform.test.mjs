@@ -132,6 +132,12 @@ describe('counting an audience', () => {
 		await assert.rejects(without.count(only(['asker'], { field: 'caseStatus', values: ['open'] })), /Beratungsstatus/);
 	});
 
+	it('explains every criterion', () => {
+		for (const [field, { hint }] of Object.entries(CRITERIA)) {
+			assert.ok(hint?.length > 20, field);
+		}
+	});
+
 	it('has a query for every criterion that needs one', async () => {
 		for (const [field, { kind, values, source, span, roles }] of Object.entries(CRITERIA)) {
 			if (source === 'history') {
